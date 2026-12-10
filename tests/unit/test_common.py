@@ -57,3 +57,12 @@ def test_records_set_status_and_to_json(resources):
     assert records.to_json({"a": Decimal("5"), "b": Decimal("1.5"), "c": "x"}) == {"a": 5, "b": 1.5, "c": "x"}
     with pytest.raises(ValueError):
         records.set_status(fid, "NOPE")
+
+
+def test_set_status_expected_blocks_backward_moves(resources):
+    """Added after review: an `expected` guard makes status changes forward-only."""
+    fid = keys.new_file_id()
+    records.put_new({"file_id": fid, "status": records.PROCESSED, "version_id": "", "updated_at": records.now_iso()})
+    assert records.set_status(fid, records.QUEUED, expected=(records.RECEIVED,)) is False
+    assert records.get(fid)["status"] == records.PROCESSED
+    assert records.set_status(fid, records.FAILED, expected=(records.PROCESSED,)) is True

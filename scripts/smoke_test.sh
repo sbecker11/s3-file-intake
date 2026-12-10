@@ -64,12 +64,17 @@ INVALID_FILE="$WORKDIR/smoke-invalid.csv"
 printf 'id,name,amount\n1,alpha,10.5\n2,beta,20\n' >"$VALID_FILE"
 printf 'id,name,amount\n' >"$INVALID_FILE"   # header only, no data rows -> invalid_csv
 
-# request_upload <filename> -> prints the JSON response body; non-zero unless HTTP 201
+# file_size <path> -> byte count (portable: macOS and Linux)
+file_size() {
+  wc -c <"$1" | tr -d ' '
+}
+
+# request_upload <filename> <size> -> prints the JSON response body; non-zero unless HTTP 201
 request_upload() {
   local body="$WORKDIR/upload-$1.json" code
   code="$(curl -sS -o "$body" -w '%{http_code}' -X POST "$API_URL/uploads" \
     -H "x-api-key: $API_KEY" -H 'Content-Type: application/json' \
-    --data "$(jq -cn --arg f "$1" '{filename: $f}')")" || return 1
+    --data "$(jq -cn --arg f "$1" --argjson s "$2" '{filename: $f, size: $s}')")" || return 1
   if [[ "$code" != "201" ]]; then
     echo "HTTP $code: $(cat "$body")" >&2
     return 1
@@ -109,9 +114,11 @@ wait_for_status() {
 }
 
 # ------------------------------------------------------------------ uploads
-declare -A FILE_IDS=()
+# Plain variables, not an associative array: macOS ships bash 3.2, which has no `declare -A`.
+VALID_ID=""
+INVALID_ID=""
 for name in smoke-valid.csv smoke-invalid.csv; do
-  if resp="$(request_upload "$name")"; then
+  if resp="$(request_upload "$name" "$(file_size "$WORKDIR/$name")")"; then
     file_id="$(jq -r '.file_id' <<<"$resp")"
     upload_url="$(jq -r '.upload_url' <<<"$resp")"
     pass "POST /uploads $name -> file_id $file_id"
@@ -121,15 +128,29 @@ for name in smoke-valid.csv smoke-invalid.csv; do
   fi
   if put_file "$upload_url" "$WORKDIR/$name"; then
     pass "PUT $name to presigned URL"
-    FILE_IDS[$name]="$file_id"
+    if [[ "$name" == smoke-valid.csv ]]; then VALID_ID="$file_id"; else INVALID_ID="$file_id"; fi
   else
     fail "PUT $name to presigned URL"
   fi
 done
 
+# ------------------------------------------------------------------ signed size is enforced
+# Ask for a 5-byte upload, then send the larger valid file: S3 must refuse it.
+if resp="$(request_upload smoke-size.csv 5)"; then
+  size_url="$(jq -r '.upload_url' <<<"$resp")"
+  size_code="$(curl -sS -o "$WORKDIR/size.out" -w '%{http_code}' --upload-file "$VALID_FILE" "$size_url" || true)"
+  if [[ "$size_code" =~ ^[0-9]+$ && "$size_code" != "200" ]]; then
+    pass "PUT with a size other than the signed size is refused (HTTP $size_code)"
+  else
+    fail "PUT with a size other than the signed size was accepted (HTTP ${size_code:-none})"
+  fi
+else
+  fail "POST /uploads smoke-size.csv"
+fi
+
 # ------------------------------------------------------------------ valid file -> PROCESSED
-if [[ -n "${FILE_IDS[smoke-valid.csv]:-}" ]]; then
-  fid="${FILE_IDS[smoke-valid.csv]}"
+if [[ -n "$VALID_ID" ]]; then
+  fid="$VALID_ID"
   if result="$(wait_for_status "$fid" PROCESSED)"; then
     pass "GET /files/$fid -> PROCESSED (records=$(jq -r '.records // "?"' <<<"$result"))"
     output_key="$(jq -r '.output_key // empty' <<<"$result")"
@@ -145,8 +166,8 @@ if [[ -n "${FILE_IDS[smoke-valid.csv]:-}" ]]; then
 fi
 
 # ------------------------------------------------------------------ invalid file -> QUARANTINED
-if [[ -n "${FILE_IDS[smoke-invalid.csv]:-}" ]]; then
-  fid="${FILE_IDS[smoke-invalid.csv]}"
+if [[ -n "$INVALID_ID" ]]; then
+  fid="$INVALID_ID"
   if result="$(wait_for_status "$fid" QUARANTINED)"; then
     pass "GET /files/$fid -> QUARANTINED (reason=$(jq -r '.reason // "?"' <<<"$result"))"
     quarantine_key="$(jq -r '.quarantine_key // empty' <<<"$result")"

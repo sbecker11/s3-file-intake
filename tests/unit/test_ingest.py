@@ -155,3 +155,46 @@ def test_duplicate_event_for_direct_upload_is_detected(resources, s3_object_crea
     assert first["status"] == "queued"
     assert second == {"status": "duplicate", "file_id": first["file_id"]}
     assert len(resources.queued_messages()) == 1
+
+
+def test_retry_after_failed_send_resends_instead_of_dropping(resources, s3_object_created_event, lambda_context):
+    """Added after review: a retry must not strand a record in RECEIVED."""
+    key = f"incoming/{FILE_ID}/retry.csv"
+    event = s3_object_created_event(key, size=5, version_id="v1")
+    sqs = common_aws.client("sqs")
+    throttled = ClientError({"Error": {"Code": "Throttling"}}, "Send")
+    with mock.patch.object(sqs, "send_message", side_effect=throttled), pytest.raises(ClientError):
+        app.handler(event, lambda_context)
+    assert resources.item(FILE_ID)["status"] == "RECEIVED"
+
+    assert app.handler(event, lambda_context) == {"status": "queued", "file_id": FILE_ID}
+    assert resources.item(FILE_ID)["status"] == "QUEUED"
+    assert len(resources.queued_messages()) == 1
+
+
+def test_queued_never_overwrites_a_later_status(resources, s3_object_created_event, lambda_context):
+    """Added after review: ingest only moves RECEIVED -> QUEUED."""
+    key = f"incoming/{FILE_ID}/late.csv"
+    event = s3_object_created_event(key, size=5, version_id="v1")
+    app.handler(event, lambda_context)
+    resources.put_item({**resources.item(FILE_ID), "status": "PROCESSED"})
+    assert app.handler(event, lambda_context)["status"] == "duplicate"
+    assert resources.item(FILE_ID)["status"] == "PROCESSED"
+
+
+def test_url_encoded_event_key_resolves_to_real_object(resources, s3_object_created_event, lambda_context):
+    """Added after review: if the event key is URL-encoded, ingest records the real key."""
+    real_key = "incoming/my data.csv"
+    version = resources.put_incoming(real_key, "a,b\n1,2\n")
+    result = app.handler(s3_object_created_event("incoming/my+data.csv", size=8, version_id=version), lambda_context)
+    [message] = resources.queued_messages()
+    assert message["key"] == real_key and message["filename"] == "my data.csv"
+    assert resources.item(result["file_id"])["key"] == real_key
+
+
+def test_plain_plus_in_key_is_kept_when_that_object_exists(resources, s3_object_created_event, lambda_context):
+    real_key = "incoming/c++notes.txt"
+    version = resources.put_incoming(real_key, "hi")
+    app.handler(s3_object_created_event(real_key, size=2, version_id=version), lambda_context)
+    [message] = resources.queued_messages()
+    assert message["key"] == real_key

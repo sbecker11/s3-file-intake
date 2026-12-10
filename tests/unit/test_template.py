@@ -122,3 +122,38 @@ def test_s3_permissions_scoped_to_prefixes(resources):
             sub = st["Resource"]["Sub"]
             assert sub.startswith("${IntakeBucket.Arn}/"), name
             assert sub.split("/", 1)[1] in allowed, (name, sub)
+
+
+def test_no_crud_or_full_table_policies(resources):
+    """Added after review: DynamoDB access is inline and per-action, not the SAM CRUD/read templates."""
+    for name, res in resources.items():
+        for policy in res.get("Properties", {}).get("Policies", []) or []:
+            if isinstance(policy, dict):
+                assert "DynamoDBCrudPolicy" not in policy, name
+                assert "DynamoDBReadPolicy" not in policy, name
+
+
+def test_alerts_topic_uses_customer_managed_key_cloudwatch_can_use(resources):
+    """Added after review: alarms cannot publish to a topic encrypted with alias/aws/sns."""
+    assert resources["AlertsTopic"]["Properties"]["KmsMasterKeyId"] == {"Ref": "AlertsKey"}
+    statements = resources["AlertsKey"]["Properties"]["KeyPolicy"]["Statement"]
+    assert any(s.get("Principal", {}).get("Service") == "cloudwatch.amazonaws.com" for s in statements)
+
+
+def test_every_function_has_a_retained_log_group(resources):
+    for name, fn in _functions(resources).items():
+        group = fn["Properties"]["LoggingConfig"]["LogGroup"]["Ref"]
+        assert resources[group]["Properties"]["RetentionInDays"] == 30, name
+
+
+def test_dashboard_body_is_valid_json(resources):
+    body = resources["IntakeDashboard"]["Properties"]["DashboardBody"]["Sub"][0]
+    rendered = re.sub(r"\$\{[^}]+\}", "x", body)
+    widgets = json.loads(rendered)["widgets"]
+    assert {w["type"] for w in widgets} >= {"metric", "alarm"}
+
+
+def test_asl_has_timeout_and_records_failure_cause():
+    asl = json.loads((ROOT / "statemachine" / "intake.asl.json").read_text())
+    assert asl["TimeoutSeconds"] > 0
+    assert ":c" in asl["States"]["MarkFailed"]["Parameters"]["ExpressionAttributeValues"]

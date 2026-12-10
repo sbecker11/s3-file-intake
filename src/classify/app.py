@@ -26,16 +26,21 @@ def _result(valid: bool, fmt: str, reason: str | None) -> dict[str, Any]:
 
 def _check_csv(text: str) -> str | None:
     """Header row + at least one data row, every row with the header's column count."""
+    width: int | None = None
+    data_rows = 0
     try:
-        rows = [row for row in csv.reader(io.StringIO(text, newline="")) if row]
+        for row in csv.reader(io.StringIO(text, newline="")):  # streamed: no list of all rows
+            if not row:
+                continue
+            if width is None:
+                width = len(row)
+            elif len(row) != width:
+                return "invalid_csv"
+            else:
+                data_rows += 1
     except csv.Error:
         return "invalid_csv"
-    if len(rows) < 2:
-        return "invalid_csv"
-    width = len(rows[0])
-    if any(len(row) != width for row in rows[1:]):
-        return "invalid_csv"
-    return None
+    return None if data_rows else "invalid_csv"
 
 
 def _check_json(text: str) -> str | None:
@@ -54,7 +59,9 @@ def _check_json(text: str) -> str | None:
 def _check_jsonl(text: str) -> str | None:
     """Every non-blank line is a JSON object, and there is at least one."""
     count = 0
-    for line in text.splitlines():
+    # split on "\n" only: str.splitlines() also splits on U+2028/U+0085, which are legal inside JSON strings
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
         if not line.strip():
             continue
         try:

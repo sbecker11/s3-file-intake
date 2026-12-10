@@ -58,15 +58,32 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             },
         )
 
+    size = body.get("size")
+    max_bytes = config.max_file_bytes()
+    if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= max_bytes:
+        logger.info("rejected", extra={"reason": "invalid_size", "size": size})
+        return http.response(
+            400,
+            {"error": "invalid_size", "message": f"size must be an integer from 1 to {max_bytes} bytes"},
+        )
+
     file_id = keys.new_file_id()
     key = keys.incoming_key(file_id, filename)
-    url = aws.client("s3").generate_presigned_url(
+    # ContentLength is signed, so S3 rejects an upload of any other size.
+    url = aws.s3_presign_client().generate_presigned_url(
         "put_object",
-        Params={"Bucket": config.bucket_name(), "Key": key},
+        Params={"Bucket": config.bucket_name(), "Key": key, "ContentLength": size},
         ExpiresIn=EXPIRES_IN,
     )
     logger.info("upload_url_issued", extra={"file_id": file_id, "key": key})
     return http.response(
         201,
-        {"file_id": file_id, "key": key, "upload_url": url, "expires_in": EXPIRES_IN, "method": "PUT"},
+        {
+            "file_id": file_id,
+            "key": key,
+            "upload_url": url,
+            "expires_in": EXPIRES_IN,
+            "method": "PUT",
+            "size": size,
+        },
     )

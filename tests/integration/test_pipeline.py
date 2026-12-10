@@ -86,7 +86,7 @@ def _intake(resources, s3_object_created_event, sqs_event, ctx, filename: str, b
         {
             "httpMethod": "POST",
             "path": "/uploads",
-            "body": json.dumps({"filename": filename}),
+            "body": json.dumps({"filename": filename, "size": len(body.encode())}),
             "headers": {},
             "pathParameters": None,
             "queryStringParameters": None,

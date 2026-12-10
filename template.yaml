@@ -20,10 +20,13 @@ Parameters:
     Type: Number
     Default: 10485760
     MinValue: 1
-    Description: Largest file accepted for processing, in bytes (default 10 MiB).
+    MaxValue: 10485760
+    Description: Largest file accepted for processing, in bytes (default and maximum 10 MiB, sized to the 1 GB Classify/Transform functions).
   AllowedExtensions:
     Type: String
     Default: "csv,json,jsonl,txt"
+    AllowedPattern: "^(csv|json|jsonl|txt)(,(csv|json|jsonl|txt))*$"
+    ConstraintDescription: a comma-separated subset of csv, json, jsonl, txt (the formats Classify and Transform support)
     Description: Comma-separated file extensions accepted for processing.
 
 Conditions:
@@ -167,10 +170,34 @@ Resources:
         deadLetterTargetArn: !GetAtt IntakeDeadLetterQueue.Arn
         maxReceiveCount: 3
 
+  AlertsKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Encrypts the alerts topic. Customer-managed so CloudWatch alarms can publish to it.
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+          - Sid: AllowCloudWatchAlarmsToPublish
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: [kms:GenerateDataKey*, kms:Decrypt]
+            Resource: "*"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
   AlertsTopic:
     Type: AWS::SNS::Topic
     Properties:
-      KmsMasterKeyId: alias/aws/sns
+      KmsMasterKeyId: !Ref AlertsKey
 
   AlertsTopicEmailSubscription:
     Type: AWS::SNS::Subscription
@@ -186,6 +213,9 @@ Resources:
     Properties:
       Description: Records each new incoming/ object in DynamoDB and queues it for processing.
       Handler: ingest.app.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref IngestLogGroup
       Environment:
         Variables:
           QUEUE_URL: !Ref IntakeQueue
@@ -201,9 +231,19 @@ Resources:
                   name: [!Ref IntakeBucket]
                 object:
                   key: [{prefix: incoming/}]
+            RetryPolicy:
+              MaximumRetryAttempts: 5
+              MaximumEventAgeInSeconds: 3600
+            DeadLetterConfig:
+              Type: SQS
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref FilesTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt FilesTable.Arn
+            - Effect: Allow
+              Action: [s3:GetObject]
+              Resource: !Sub "${IntakeBucket.Arn}/incoming/*"
         - SQSSendMessagePolicy:
             QueueName: !GetAtt IntakeQueue.QueueName
 
@@ -212,6 +252,9 @@ Resources:
     Properties:
       Description: Starts one Step Functions execution per queued file (idempotent per file version).
       Handler: dispatch.app.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref DispatchLogGroup
       Environment:
         Variables:
           STATE_MACHINE_ARN: !Ref IntakeStateMachine
@@ -225,14 +268,21 @@ Resources:
       Policies:
         - StepFunctionsExecutionPolicy:
             StateMachineName: !GetAtt IntakeStateMachine.Name
-        - DynamoDBCrudPolicy:
-            TableName: !Ref FilesTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt FilesTable.Arn
 
   ClassifyFunction:
     Type: AWS::Serverless::Function
     Properties:
       Description: Validates an incoming file (extension, size, parseable content) and detects its format.
       Handler: classify.app.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref ClassifyLogGroup
+      MemorySize: 1024
+      Timeout: 60
       Policies:
         - Statement:
             - Effect: Allow
@@ -244,7 +294,10 @@ Resources:
     Properties:
       Description: Converts a valid file to JSON Lines (or copies text) under processed/.
       Handler: transform.app.handler
-      MemorySize: 512
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref TransformLogGroup
+      MemorySize: 1024
       Timeout: 120
       Policies:
         - Statement:
@@ -260,6 +313,9 @@ Resources:
     Properties:
       Description: Copies an invalid file to quarantine/ with its rejection reason.
       Handler: quarantine.app.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref QuarantineLogGroup
       Policies:
         - Statement:
             - Effect: Allow
@@ -300,8 +356,13 @@ Resources:
             FunctionName: !Ref TransformFunction
         - LambdaInvokePolicy:
             FunctionName: !Ref QuarantineFunction
-        - DynamoDBCrudPolicy:
-            TableName: !Ref FilesTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt FilesTable.Arn
+            - Effect: Allow
+              Action: [kms:GenerateDataKey*, kms:Decrypt]
+              Resource: !GetAtt AlertsKey.Arn
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt AlertsTopic.TopicName
         - Statement:
@@ -322,6 +383,7 @@ Resources:
   IntakeApi:
     Type: AWS::Serverless::Api
     Properties:
+      Name: !Sub "${AWS::StackName}-api"
       StageName: !Ref Stage
       TracingEnabled: true
       Auth:
@@ -340,6 +402,9 @@ Resources:
     Properties:
       Description: POST /uploads - returns a presigned PUT URL under incoming/<file_id>/.
       Handler: upload_url.app.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref UploadUrlLogGroup
       Events:
         CreateUpload:
           Type: Api
@@ -358,6 +423,9 @@ Resources:
     Properties:
       Description: GET /files/{fileId} - returns a file's processing status.
       Handler: status.app.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref StatusLogGroup
       Events:
         GetFile:
           Type: Api
@@ -366,8 +434,10 @@ Resources:
             Path: /files/{fileId}
             Method: get
       Policies:
-        - DynamoDBReadPolicy:
-            TableName: !Ref FilesTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem]
+              Resource: !GetAtt FilesTable.Arn
 
   # ---------------------------------------------------------------- scheduled + event-driven ops
   ReportFunction:
@@ -375,6 +445,9 @@ Resources:
     Properties:
       Description: Daily summary of files by status over the last 24 hours, published to SNS.
       Handler: report.app.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref ReportLogGroup
       Events:
         Daily:
           Type: ScheduleV2
@@ -382,8 +455,13 @@ Resources:
             ScheduleExpression: cron(0 14 * * ? *)
             ScheduleExpressionTimezone: UTC
       Policies:
-        - DynamoDBReadPolicy:
-            TableName: !Ref FilesTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource: !Sub "${FilesTable.Arn}/index/status-index"
+            - Effect: Allow
+              Action: [kms:GenerateDataKey*, kms:Decrypt]
+              Resource: !GetAtt AlertsKey.Arn
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt AlertsTopic.TopicName
 
@@ -392,6 +470,9 @@ Resources:
     Properties:
       Description: Marks a file FAILED and alerts SNS when its Step Functions execution fails, times out or aborts.
       Handler: failure.app.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref FailureLogGroup
       Events:
         ExecutionFailed:
           Type: EventBridgeRule
@@ -402,11 +483,76 @@ Resources:
               detail:
                 status: [FAILED, TIMED_OUT, ABORTED]
                 stateMachineArn: [!Ref IntakeStateMachine]
+            RetryPolicy:
+              MaximumRetryAttempts: 5
+              MaximumEventAgeInSeconds: 3600
+            DeadLetterConfig:
+              Type: SQS
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref FilesTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt FilesTable.Arn
+            - Effect: Allow
+              Action: [kms:GenerateDataKey*, kms:Decrypt]
+              Resource: !GetAtt AlertsKey.Arn
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt AlertsTopic.TopicName
+
+  # ---------------------------------------------------------------- logs (30-day retention; removed with the stack)
+  IngestLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-ingest"
+      RetentionInDays: 30
+
+  DispatchLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-dispatch"
+      RetentionInDays: 30
+
+  ClassifyLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-classify"
+      RetentionInDays: 30
+
+  TransformLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-transform"
+      RetentionInDays: 30
+
+  QuarantineLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-quarantine"
+      RetentionInDays: 30
+
+  UploadUrlLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-upload-url"
+      RetentionInDays: 30
+
+  StatusLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-status"
+      RetentionInDays: 30
+
+  ReportLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-report"
+      RetentionInDays: 30
+
+  FailureLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-failure"
+      RetentionInDays: 30
 
   # ---------------------------------------------------------------- alarms
   DeadLetterQueueAlarm:
@@ -477,6 +623,71 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertsTopic]
 
+  QueueAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A message has waited in the intake queue for more than 15 minutes (stuck or failing dispatch).
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt IntakeQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 900
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  # ---------------------------------------------------------------- dashboard
+  IntakeDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub "${AWS::StackName}"
+      DashboardBody: !Sub
+        - |
+          {
+            "widgets": [
+              {"type": "text", "x": 0, "y": 0, "width": 24, "height": 2,
+               "properties": {"markdown": "## s3-file-intake (${AWS::StackName})\nUploads to S3 incoming/ are classified, transformed to processed/ or quarantined. Alarms notify the alerts SNS topic."}},
+              {"type": "metric", "x": 0, "y": 2, "width": 12, "height": 6,
+               "properties": {"title": "Files through the state machine", "region": "${AWS::Region}", "stat": "Sum", "period": 300, "view": "timeSeries",
+                 "metrics": [["AWS/States", "ExecutionsSucceeded", "StateMachineArn", "${IntakeStateMachine}"],
+                             [".", "ExecutionsFailed", ".", "."],
+                             [".", "ExecutionsStarted", ".", "."]]}},
+              {"type": "metric", "x": 12, "y": 2, "width": 12, "height": 6,
+               "properties": {"title": "Intake queue", "region": "${AWS::Region}", "stat": "Maximum", "period": 300, "view": "timeSeries",
+                 "metrics": [["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${QueueName}"],
+                             [".", "ApproximateAgeOfOldestMessage", ".", ".", {"yAxis": "right"}],
+                             [".", "ApproximateNumberOfMessagesVisible", ".", "${DlqName}", {"label": "Dead-letter queue"}]]}},
+              {"type": "metric", "x": 0, "y": 8, "width": 12, "height": 6,
+               "properties": {"title": "Lambda errors", "region": "${AWS::Region}", "stat": "Sum", "period": 300, "view": "timeSeries",
+                 "metrics": [["AWS/Lambda", "Errors", "FunctionName", "${IngestFunction}"],
+                             ["...", "${DispatchFunction}"], ["...", "${ClassifyFunction}"], ["...", "${TransformFunction}"],
+                             ["...", "${QuarantineFunction}"], ["...", "${UploadUrlFunction}"], ["...", "${StatusFunction}"],
+                             ["...", "${ReportFunction}"], ["...", "${FailureFunction}"]]}},
+              {"type": "metric", "x": 12, "y": 8, "width": 12, "height": 6,
+               "properties": {"title": "Classify and Transform duration (p95, ms)", "region": "${AWS::Region}", "stat": "p95", "period": 300, "view": "timeSeries",
+                 "metrics": [["AWS/Lambda", "Duration", "FunctionName", "${ClassifyFunction}"],
+                             ["...", "${TransformFunction}"]]}},
+              {"type": "metric", "x": 0, "y": 14, "width": 12, "height": 6,
+               "properties": {"title": "API requests and errors", "region": "${AWS::Region}", "stat": "Sum", "period": 300, "view": "timeSeries",
+                 "metrics": [["AWS/ApiGateway", "Count", "ApiName", "${AWS::StackName}-api", "Stage", "${Stage}"],
+                             [".", "4XXError", ".", ".", ".", "."],
+                             [".", "5XXError", ".", ".", ".", "."]]}},
+              {"type": "metric", "x": 12, "y": 14, "width": 12, "height": 6,
+               "properties": {"title": "API latency (p95, ms)", "region": "${AWS::Region}", "stat": "p95", "period": 300, "view": "timeSeries",
+                 "metrics": [["AWS/ApiGateway", "Latency", "ApiName", "${AWS::StackName}-api", "Stage", "${Stage}"]]}},
+              {"type": "alarm", "x": 0, "y": 20, "width": 24, "height": 3,
+               "properties": {"title": "Alarms",
+                 "alarms": ["${DeadLetterQueueAlarm.Arn}", "${IngestErrorsAlarm.Arn}", "${DispatchErrorsAlarm.Arn}",
+                            "${ExecutionsFailedAlarm.Arn}", "${QueueAgeAlarm.Arn}"]}}
+            ]
+          }
+        - QueueName: !GetAtt IntakeQueue.QueueName
+          DlqName: !GetAtt IntakeDeadLetterQueue.QueueName
+
 Outputs:
   BucketName:
     Description: Intake bucket. Upload to incoming/ to start processing.
@@ -502,3 +713,6 @@ Outputs:
   AlertsTopicArn:
     Description: SNS topic for quarantine notices, failures, alarms and the daily report.
     Value: !Ref AlertsTopic
+  DashboardUrl:
+    Description: CloudWatch dashboard for the pipeline.
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${IntakeDashboard}"

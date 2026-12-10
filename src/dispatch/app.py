@@ -51,7 +51,7 @@ def _dispatch(body: str, data: dict[str, Any]) -> None:
             return
         raise
     arn = resp["executionArn"]
-    records.set_status(file_id, records.PROCESSING, execution_arn=arn)
+    records.set_status(file_id, records.PROCESSING, expected=(records.RECEIVED, records.QUEUED), execution_arn=arn)
     logger.info("dispatched", extra={"file_id": file_id, "execution_arn": arn})
 
 

@@ -165,3 +165,22 @@ def test_record_deleted_before_update_still_alerts(resources, sfn_status_event, 
     message = _single_alert(resources)
     assert message == result
     assert message["file_id"] == fid
+
+
+def test_alert_uses_error_recorded_by_state_machine(resources, sfn_status_event, lambda_context):
+    """Added after review: MarkFailed records the failing step's error; the alert should carry it."""
+    file_id = keys.new_file_id()
+    resources.put_item(
+        {
+            "file_id": file_id,
+            "status": "FAILED",
+            "error": "Lambda.Unknown",
+            "cause": "Transform ran out of memory",
+            "updated_at": records.now_iso(),
+        }
+    )
+    message = app.handler(
+        sfn_status_event("FAILED", {"file_id": file_id}, error="IntakeFailed", cause="generic"), lambda_context
+    )
+    assert message["error"] == "Lambda.Unknown"
+    assert message["cause"] == "Transform ran out of memory"

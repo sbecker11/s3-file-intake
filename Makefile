@@ -24,10 +24,10 @@ validate: ## sam validate --lint
 	sam validate --lint --region $(REGION)
 
 build: ## sam build
-	sam build
+	sam build --region $(REGION)
 
 deploy: build ## sam deploy (first time: run `sam deploy --guided` instead)
-	sam deploy
+	sam deploy --stack-name $(STACK) --region $(REGION)
 
 smoke: ## Deployed smoke test against $(STACK)
 	AWS_REGION=$(REGION) bash scripts/smoke_test.sh $(STACK)

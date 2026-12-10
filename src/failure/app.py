@@ -29,23 +29,32 @@ def _file_id(raw_input: Any) -> str | None:
     return file_id if isinstance(file_id, str) and file_id else None
 
 
-def _mark_failed(file_id: str, error: str, cause: str) -> None:
-    """Set FAILED unless the record is missing or already terminal."""
+def _mark_failed(file_id: str, error: str, cause: str) -> dict[str, Any] | None:
+    """Set FAILED unless the record is missing or already terminal; return the record as found."""
     item = records.get(file_id)
     if item is None:
         logger.info("record_not_found", extra={"file_id": file_id})
-        return
+        return None
     if item.get("status") in records.TERMINAL:
         logger.info("already_terminal", extra={"file_id": file_id, "status": item.get("status")})
-        return
+        return item
     try:
-        records.set_status(file_id, records.FAILED, error=error, cause=cause)
+        updated = records.set_status(
+            file_id,
+            records.FAILED,
+            expected=(records.RECEIVED, records.QUEUED, records.PROCESSING),
+            error=error,
+            cause=cause,
+        )
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
             raise
-        logger.info("record_not_found", extra={"file_id": file_id})
-        return
+        updated = False
+    if not updated:
+        logger.info("record_not_updated", extra={"file_id": file_id})
+        return item
     logger.info("marked_failed", extra={"file_id": file_id, "error": error})
+    return item
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -59,7 +68,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     if file_id is None:
         logger.info("input_without_file_id", extra={"execution_arn": detail.get("executionArn")})
     else:
-        _mark_failed(file_id, error, cause)
+        item = _mark_failed(file_id, error, cause)
+        # The state machine's MarkFailed already recorded the failing step's real error;
+        # prefer it over the generic error of the Fail state.
+        if item and item.get("status") == records.FAILED and item.get("error"):
+            error = str(item["error"])
+            cause = str(item.get("cause") or cause)[:MAX_CAUSE]
 
     message = {
         "event": "file.failed",

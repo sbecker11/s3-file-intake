@@ -63,8 +63,9 @@ API_KEY=$(aws apigateway get-api-key --api-key "$(out ApiKeyId)" --include-value
 ```bash
 printf 'id,name\n1,alpha\n2,beta\n' > sample.csv
 RESP=$(curl -s -X POST "$API_URL/uploads" -H "x-api-key: $API_KEY" \
-  -H "Content-Type: application/json" -d '{"filename": "sample.csv"}')
-echo "$RESP"            # {"file_id": ..., "key": "incoming/<file_id>/sample.csv", "upload_url": ..., "expires_in": 900, "method": "PUT"}
+  -H "Content-Type: application/json" \
+  -d "{\"filename\": \"sample.csv\", \"size\": $(wc -c < sample.csv | tr -d ' ')}")
+echo "$RESP"            # {"file_id": ..., "key": "incoming/<file_id>/sample.csv", "upload_url": ..., "expires_in": 900, "method": "PUT", "size": 23}
 FILE_ID=$(jq -r .file_id <<<"$RESP")
 curl -s --upload-file sample.csv "$(jq -r .upload_url <<<"$RESP")"
 ```
@@ -111,10 +112,17 @@ After `make smoke` passes, confirm:
 
 - [ ] **SNS email for the quarantined file** — with a confirmed `AlertEmail` subscription, an email with subject
       `s3-file-intake: file quarantined` arrived for `smoke-invalid.csv` (reason `invalid_csv`).
-- [ ] **The four alarms exist** — `DeadLetterQueueAlarm`, `IngestErrorsAlarm`, `DispatchErrorsAlarm` and
-      `ExecutionsFailedAlarm` (CloudFormation names them `<stack>-<LogicalId>-<suffix>`):
+- [ ] **The five alarms exist** — `DeadLetterQueueAlarm`, `IngestErrorsAlarm`, `DispatchErrorsAlarm`,
+      `ExecutionsFailedAlarm` and `QueueAgeAlarm` (CloudFormation names them `<stack>-<LogicalId>-<suffix>`):
       ```bash
       aws cloudwatch describe-alarms --alarm-name-prefix "$STACK-" --query 'MetricAlarms[].AlarmName'
+      ```
+- [ ] **The dashboard shows data** — open the `DashboardUrl` output; after the smoke test the execution,
+      queue and Lambda widgets have points.
+- [ ] **An alarm can reach your email** — confirms the KMS key policy lets CloudWatch publish:
+      ```bash
+      aws cloudwatch set-alarm-state --alarm-name "$(aws cloudwatch describe-alarms --alarm-name-prefix "$STACK-QueueAgeAlarm" \
+        --query 'MetricAlarms[0].AlarmName' --output text)" --state-value ALARM --state-reason "manual test"
       ```
 - [ ] **The six lifecycle rules are on the bucket** — `expire-incoming-after-7-days`,
       `processed-to-standard-ia-after-30-days`, `expire-quarantine-after-90-days`,
@@ -187,8 +195,10 @@ your machine so `AlertEmail` and the other parameters are set; later CI deploys 
 - Nearly everything is pay-per-request: Lambda, API Gateway, SQS, SNS, Step Functions (standard workflows,
   billed per state transition), EventBridge, DynamoDB on-demand and S3 requests. At low, test-level volume the
   bill is expected to be cents per month.
-- Each of the four CloudWatch alarms has a small fixed monthly charge (the free tier covers a limited number
-  of alarms); X-Ray traces, CloudWatch Logs storage and DynamoDB point-in-time recovery are billed by volume.
+- Fixed monthly charges: the customer-managed KMS key for the alerts topic (about $1/month, needed so
+  CloudWatch alarms can publish to an encrypted topic), the five CloudWatch alarms and the dashboard (each a
+  small monthly charge; the free tier covers a few alarms and dashboards). X-Ray traces, CloudWatch Logs
+  storage (30-day retention) and DynamoDB point-in-time recovery are billed by volume.
 - S3 versioning keeps overwritten and deleted object versions for 30 days
   (`expire-noncurrent-versions-after-30-days`), so storage drops only after that window.
 - Check the current AWS pricing pages for your region before relying on these estimates.

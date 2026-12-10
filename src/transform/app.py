@@ -35,7 +35,7 @@ def _json_records(text: str) -> Iterable[Any]:
 
 
 def _jsonl_records(text: str) -> Iterator[Any]:
-    for line in text.splitlines():
+    for line in text.split("\n"):  # "\n" only; see classify._check_jsonl
         if line.strip():
             yield json.loads(line)
 

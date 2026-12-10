@@ -54,8 +54,13 @@ def get(file_id: str) -> dict[str, Any] | None:
     return _table().get_item(Key={"file_id": file_id}).get("Item")
 
 
-def set_status(file_id: str, status: str, **fields: Any) -> None:
-    """Set status, updated_at and any extra fields on an existing record."""
+def set_status(file_id: str, status: str, *, expected: tuple[str, ...] | None = None, **fields: Any) -> bool:
+    """Set status, updated_at and any extra fields on an existing record.
+
+    With `expected`, the update only applies while the current status is one of those
+    (so a late writer cannot move a record backwards) and False is returned otherwise.
+    Without it, a missing record raises ConditionalCheckFailedException.
+    """
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     names = {"#status": "status"}
@@ -65,13 +70,26 @@ def set_status(file_id: str, status: str, **fields: Any) -> None:
         names[f"#f{i}"] = name
         values[f":f{i}"] = value
         sets.append(f"#f{i} = :f{i}")
-    _table().update_item(
-        Key={"file_id": file_id},
-        UpdateExpression="SET " + ", ".join(sets),
-        ExpressionAttributeNames=names,
-        ExpressionAttributeValues=values,
-        ConditionExpression="attribute_exists(file_id)",
-    )
+    condition = "attribute_exists(file_id)"
+    if expected:
+        placeholders = []
+        for i, s in enumerate(expected):
+            values[f":e{i}"] = s
+            placeholders.append(f":e{i}")
+        condition += f" AND #status IN ({', '.join(placeholders)})"
+    try:
+        _table().update_item(
+            Key={"file_id": file_id},
+            UpdateExpression="SET " + ", ".join(sets),
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
+            ConditionExpression=condition,
+        )
+    except ClientError as exc:
+        if expected and exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True
 
 
 def to_json(item: dict[str, Any]) -> dict[str, Any]:

@@ -74,21 +74,23 @@ has `"classification": {"valid": bool, "format": str, "reason": str|null}`.
 ## Agent A — processing path
 
 ### `ingest` — trigger: EventBridge S3 "Object Created" (`detail.object.key` starts with `incoming/`)
-1. Read `detail.bucket.name`, `detail.object.key` (URL-decoded form is what EventBridge sends — use as-is),
-   `size`, `etag`, `version-id` (may be absent → "").
+1. Read `detail.bucket.name`, `detail.object.key`, `size`, `etag`, `version-id` (may be absent → "").
+   If the key contains `%` or `+`, resolve it with HeadObject: use it as-is if that object exists, else its
+   `unquote_plus` form (EventBridge may deliver URL-encoded keys for direct uploads).
 2. `file_id, filename = keys.parse_incoming_key(key)`; if `file_id` is None use
    `keys.direct_upload_file_id(bucket, key)` (stable per object, so duplicate events are detected).
    Ignore (return `{"status": "ignored"}`) keys ending in `/` (folder markers).
-3. `records.put_new({... status RECEIVED, received_at=updated_at=now ...})`. If it returns False
-   (duplicate event for the same version) return `{"status": "duplicate", "file_id": ...}` and send nothing.
+3. `records.put_new({... status RECEIVED, received_at=updated_at=now ...})`. If it returns False, read the
+   record: if it is still RECEIVED for the same version (an earlier attempt failed before step 5), continue
+   and send again (Dispatch is idempotent); otherwise return `{"status": "duplicate", "file_id": ...}`.
 4. Send one SQS message to `QUEUE_URL` whose body is the execution-input JSON above.
-5. `records.set_status(file_id, QUEUED)`. Return `{"status": "queued", "file_id": ...}`.
+5. `records.set_status(file_id, QUEUED, expected=(RECEIVED,))` (forward-only). Return `{"status": "queued", ...}`.
 
 ### `dispatch` — trigger: SQS batch, `ReportBatchItemFailures`
 For each record: parse body; `start_execution(stateMachineArn=STATE_MACHINE_ARN, name=<name>, input=body)`
 where `<name>` is `f"{file_id}-{version_id or etag}"` with characters outside `[A-Za-z0-9_-]` replaced by
 `_`, truncated to 80. `ExecutionAlreadyExists` counts as success (idempotent). On success
-`records.set_status(file_id, PROCESSING, execution_arn=arn)` (skip the update for an already-existing execution).
+`records.set_status(file_id, PROCESSING, expected=(RECEIVED, QUEUED), execution_arn=arn)` (skip the update for an already-existing execution).
 Any other exception for a record → add `{"itemIdentifier": messageId}` to failures; a malformed body
 (bad JSON / missing file_id) is logged and **dropped** (not retried). Return `{"batchItemFailures": [...]}`.
 
@@ -120,11 +122,13 @@ Return `{"quarantine_key": str}`.
 ## Agent B — API, schedule and failure path
 
 ### `upload_url` — `POST /uploads` (API key required)
-Body JSON `{"filename": str}` (base64 bodies are decoded). 400 if the body is missing, not a JSON object,
+Body JSON `{"filename": str, "size": int}` (base64 bodies are decoded). `size` is required, 1..MAX_FILE_BYTES
+(400 `{"error": "invalid_size", ...}` otherwise) and is signed into the URL as Content-Length. 400 if the body is missing, not a JSON object,
 or has no string `filename`; 400 `{"error": "extension_not_allowed", "message": "...", "allowed_extensions": [...]}`
 if the extension of the sanitised filename is not allowed. Otherwise `file_id = keys.new_file_id()`,
-`key = keys.incoming_key(file_id, filename)`, presigned `put_object` URL (Bucket, Key) expiring in 900 s.
-Respond 201 `{"file_id", "key", "upload_url", "expires_in": 900, "method": "PUT"}` via `common.http`.
+`key = keys.incoming_key(file_id, filename)`, presigned `put_object` URL (Bucket, Key, ContentLength) from
+`aws.s3_presign_client()` (SigV4, regional virtual-hosted endpoint), expiring in 900 s.
+Respond 201 `{"file_id", "key", "upload_url", "expires_in": 900, "method": "PUT", "size"}` via `common.http`.
 
 ### `status` — `GET /files/{fileId}`
 400 if `fileId` is not a uuid (`keys.is_file_id`); 404 `{"error": "not_found"}` if no record; else 200 with
@@ -141,7 +145,9 @@ Return the same dict.
 ### `failure` — EventBridge "Step Functions Execution Status Change" (FAILED, TIMED_OUT, ABORTED)
 Parse `detail.input` (JSON string) for `file_id`; if missing/unparseable, log and still publish an alert
 with `file_id: null`. If the record exists and is not already FAILED/PROCESSED/QUARANTINED,
-`records.set_status(file_id, FAILED, error=detail.error or detail.status, cause=(detail.cause or "")[:1000])`.
+`records.set_status(file_id, FAILED, expected=(RECEIVED, QUEUED, PROCESSING), error=detail.error or detail.status,
+cause=(detail.cause or "")[:1000])`. If the record is already FAILED with an `error` (written by the state
+machine's MarkFailed, which records the failing step's Error and Cause), the alert uses that error and cause.
 Publish Subject `"s3-file-intake: processing failed"`, Message JSON
 `{"event": "file.failed", "file_id", "status": detail.status, "execution_arn", "error", "cause"}` with the same
 `error` and truncated `cause` written to the record. A record that disappears before the update is logged, not raised.

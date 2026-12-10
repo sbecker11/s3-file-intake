@@ -98,13 +98,13 @@ object on every non-blank line. Rejection reasons: `extension_not_allowed`, `too
 | SSE-S3 encryption, public-access block, TLS-only bucket policy | `IntakeBucket` `BucketEncryption` (AES256, bucket key) and `PublicAccessBlockConfiguration`; `IntakeBucketPolicy` `DenyInsecureTransport` |
 | SQS with DLQ and partial batch responses | `IntakeQueue` → `IntakeDeadLetterQueue` (`maxReceiveCount` 3); `DispatchFunction` `ReportBatchItemFailures`; `src/dispatch/app.py` |
 | Step Functions with Lambda and direct DynamoDB/SNS integrations, retries and catches | `IntakeStateMachine`; `statemachine/intake.asl.json` (`lambda:invoke` tasks with `Retry`/`Catch`, `dynamodb:updateItem` and `sns:publish` service integrations) |
-| EventBridge rules — S3 intake and execution failures | `IngestFunction` `ObjectCreated`; `FailureFunction` `ExecutionFailed` (FAILED, TIMED_OUT, ABORTED) |
+| EventBridge rules — S3 intake and execution failures | `IngestFunction` `ObjectCreated`; `FailureFunction` `ExecutionFailed` (FAILED, TIMED_OUT, ABORTED); both with a retry policy and an SQS dead-letter queue for undeliverable events |
 | EventBridge Scheduler — daily report | `ReportFunction` `Daily` (`ScheduleV2`, `cron(0 14 * * ? *)` UTC); `src/report/app.py` |
-| SNS alerts | `AlertsTopic` (optional email subscription via `AlertEmail`); used by the state machine, `FailureFunction`, `ReportFunction` and all alarms |
+| SNS alerts, KMS-encrypted | `AlertsTopic` (optional email subscription via `AlertEmail`), encrypted with the customer-managed key `AlertsKey` (rotation on) whose policy lets CloudWatch alarms publish; used by the state machine, `FailureFunction`, `ReportFunction` and all alarms |
 | API Gateway REST API with API key and usage-plan throttling | `IntakeApi` (`ApiKeyRequired`, usage plan: rate 10 rps, burst 20, 5,000 requests/month); `UploadUrlFunction`, `StatusFunction` |
 | DynamoDB with a GSI and point-in-time recovery | `FilesTable` (on-demand, `status-index` on `status` + `updated_at`, PITR, SSE) |
-| CloudWatch alarms, JSON logs and X-Ray tracing | `DeadLetterQueueAlarm`, `IngestErrorsAlarm`, `DispatchErrorsAlarm`, `ExecutionsFailedAlarm`; `LoggingConfig.LogFormat: JSON`; `Tracing: Active` on functions, tracing on the state machine and API |
-| Least-privilege IAM scoped to S3 prefixes | Per-function `Policies` in `template.yaml` (e.g. Classify reads only `incoming/*`; Transform writes only `processed/*`; Quarantine writes only `quarantine/*`) |
+| CloudWatch dashboard, alarms, logs and X-Ray tracing | `IntakeDashboard` (executions, queue depth and age, dead-letter queue, Lambda errors and duration, API traffic and latency, alarm status; URL in the `DashboardUrl` output); `DeadLetterQueueAlarm`, `IngestErrorsAlarm`, `DispatchErrorsAlarm`, `ExecutionsFailedAlarm`, `QueueAgeAlarm`; JSON logs in per-function log groups with 30-day retention; `Tracing: Active` on functions, tracing on the state machine and API |
+| Least-privilege IAM | Per-function inline `Policies` in `template.yaml`: S3 actions scoped to one prefix each (Classify reads only `incoming/*`; Transform writes only `processed/*`; Quarantine writes only `quarantine/*`), DynamoDB actions listed individually (Dispatch may only `UpdateItem`; Report may only `Query` the index), KMS limited to the alerts key. Enforced by `tests/unit/test_template.py` |
 | GitHub Actions CI/CD with OIDC deploy | `.github/workflows/ci.yml` (`test` → `sam` → manual `deploy` with `aws-actions/configure-aws-credentials` and a role assumed via OIDC); see [docs/DEPLOY.md](docs/DEPLOY.md) |
 
 ## API usage
@@ -126,14 +126,16 @@ API_KEY=$(aws apigateway get-api-key --api-key "$API_KEY_ID" --include-value --q
 ```bash
 curl -s -X POST "$API_URL/uploads" \
   -H "x-api-key: $API_KEY" -H "Content-Type: application/json" \
-  -d '{"filename": "orders.csv"}'
+  -d "{\"filename\": \"orders.csv\", \"size\": $(wc -c < orders.csv | tr -d ' ')}"
 ```
 
 ```json
-{"file_id": "3f1c…", "key": "incoming/3f1c…/orders.csv", "upload_url": "https://…", "expires_in": 900, "method": "PUT"}
+{"file_id": "3f1c…", "key": "incoming/3f1c…/orders.csv", "upload_url": "https://…", "expires_in": 900, "method": "PUT", "size": 52}
 ```
 
-Responds `201`; `400` if the body or `filename` is missing or the extension is not allowed.
+Responds `201`; `400` if the body or `filename` is missing, the extension is not allowed, or `size` is not
+an integer from 1 to `MaxFileBytes`. The URL is signed with SigV4 for the bucket's regional endpoint, and
+the declared `size` is part of the signature, so S3 refuses an upload of any other length.
 
 **Upload the file** to the presigned URL (valid for 900 seconds):
 
@@ -170,8 +172,8 @@ Five levels, defined in [CONTRACT.md](CONTRACT.md#testing-requirements):
    (upload → ingest → queue → dispatch → classify → transform or quarantine) against moto for a valid CSV
    and an invalid file.
 4. **Deployed smoke test** — `scripts/smoke_test.sh <stack-name>` uploads a valid and an invalid CSV through
-   the real API, waits for `PROCESSED` and `QUARANTINED`, and checks the output object and the quarantine
-   tag; plus a short manual checklist in [docs/DEPLOY.md](docs/DEPLOY.md#manual-checklist).
+   the real API, waits for `PROCESSED` and `QUARANTINED`, checks the output object and the quarantine
+   tag, and confirms S3 refuses an upload whose length differs from the signed size; plus a short manual checklist in [docs/DEPLOY.md](docs/DEPLOY.md#manual-checklist).
 5. **Independent review** — a fresh reviewer reruns levels 1–3 from a clean checkout and confirms every
    feature claimed in this README exists in the template or code.
 

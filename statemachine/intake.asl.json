@@ -1,6 +1,7 @@
 {
   "Comment": "s3-file-intake: classify a queued file, then transform it to processed/ or quarantine it, recording the outcome in DynamoDB.",
   "StartAt": "Classify",
+  "TimeoutSeconds": 900,
   "States": {
     "Classify": {
       "Type": "Task",
@@ -17,18 +18,37 @@
       "ResultPath": "$.classification",
       "Retry": [
         {
-          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
         }
       ],
-      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed"}],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "MarkFailed"
+        }
+      ],
       "Next": "IsValid"
     },
     "IsValid": {
       "Type": "Choice",
-      "Choices": [{"Variable": "$.classification.valid", "BooleanEquals": true, "Next": "Transform"}],
+      "Choices": [
+        {
+          "Variable": "$.classification.valid",
+          "BooleanEquals": true,
+          "Next": "Transform"
+        }
+      ],
       "Default": "Quarantine"
     },
     "Transform": {
@@ -45,13 +65,26 @@
       "ResultPath": "$.transform",
       "Retry": [
         {
-          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
         }
       ],
-      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed"}],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "MarkFailed"
+        }
+      ],
       "Next": "MarkProcessed"
     },
     "MarkProcessed": {
@@ -59,21 +92,54 @@
       "Resource": "arn:aws:states:::dynamodb:updateItem",
       "Parameters": {
         "TableName": "${FilesTableName}",
-        "Key": {"file_id": {"S.$": "$.file_id"}},
+        "Key": {
+          "file_id": {
+            "S.$": "$.file_id"
+          }
+        },
         "UpdateExpression": "SET #s = :s, #f = :f, output_key = :o, records = :r, updated_at = :u",
-        "ExpressionAttributeNames": {"#s": "status", "#f": "format"},
+        "ExpressionAttributeNames": {
+          "#s": "status",
+          "#f": "format"
+        },
         "ExpressionAttributeValues": {
-          ":s": {"S": "PROCESSED"},
-          ":f": {"S.$": "$.classification.format"},
-          ":o": {"S.$": "$.transform.output_key"},
-          ":r": {"N.$": "States.Format('{}', $.transform.records)"},
-          ":u": {"S.$": "$$.State.EnteredTime"}
+          ":s": {
+            "S": "PROCESSED"
+          },
+          ":f": {
+            "S.$": "$.classification.format"
+          },
+          ":o": {
+            "S.$": "$.transform.output_key"
+          },
+          ":r": {
+            "N.$": "States.Format('{}', $.transform.records)"
+          },
+          ":u": {
+            "S.$": "$$.State.EnteredTime"
+          }
         }
       },
       "ResultPath": null,
-      "Next": "Processed"
+      "Next": "Processed",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ProvisionedThroughputExceededException",
+            "DynamoDB.ThrottlingException",
+            "DynamoDB.InternalServerErrorException",
+            "DynamoDB.RequestLimitExceeded",
+            "States.Timeout"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 4,
+          "BackoffRate": 2
+        }
+      ]
     },
-    "Processed": {"Type": "Succeed"},
+    "Processed": {
+      "Type": "Succeed"
+    },
     "Quarantine": {
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke",
@@ -81,17 +147,32 @@
         "FunctionName": "${QuarantineFunctionArn}",
         "Payload.$": "$"
       },
-      "ResultSelector": {"quarantine_key.$": "$.Payload.quarantine_key"},
+      "ResultSelector": {
+        "quarantine_key.$": "$.Payload.quarantine_key"
+      },
       "ResultPath": "$.quarantine",
       "Retry": [
         {
-          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
         }
       ],
-      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed"}],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "MarkFailed"
+        }
+      ],
       "Next": "MarkQuarantined"
     },
     "MarkQuarantined": {
@@ -99,19 +180,50 @@
       "Resource": "arn:aws:states:::dynamodb:updateItem",
       "Parameters": {
         "TableName": "${FilesTableName}",
-        "Key": {"file_id": {"S.$": "$.file_id"}},
+        "Key": {
+          "file_id": {
+            "S.$": "$.file_id"
+          }
+        },
         "UpdateExpression": "SET #s = :s, #f = :f, quarantine_key = :q, reason = :r, updated_at = :u",
-        "ExpressionAttributeNames": {"#s": "status", "#f": "format"},
+        "ExpressionAttributeNames": {
+          "#s": "status",
+          "#f": "format"
+        },
         "ExpressionAttributeValues": {
-          ":s": {"S": "QUARANTINED"},
-          ":f": {"S.$": "$.classification.format"},
-          ":q": {"S.$": "$.quarantine.quarantine_key"},
-          ":r": {"S.$": "$.classification.reason"},
-          ":u": {"S.$": "$$.State.EnteredTime"}
+          ":s": {
+            "S": "QUARANTINED"
+          },
+          ":f": {
+            "S.$": "$.classification.format"
+          },
+          ":q": {
+            "S.$": "$.quarantine.quarantine_key"
+          },
+          ":r": {
+            "S.$": "$.classification.reason"
+          },
+          ":u": {
+            "S.$": "$$.State.EnteredTime"
+          }
         }
       },
       "ResultPath": null,
-      "Next": "NotifyQuarantined"
+      "Next": "NotifyQuarantined",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ProvisionedThroughputExceededException",
+            "DynamoDB.ThrottlingException",
+            "DynamoDB.InternalServerErrorException",
+            "DynamoDB.RequestLimitExceeded",
+            "States.Timeout"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 4,
+          "BackoffRate": 2
+        }
+      ]
     },
     "NotifyQuarantined": {
       "Type": "Task",
@@ -128,26 +240,76 @@
         }
       },
       "ResultPath": null,
-      "Next": "Quarantined"
+      "Next": "Quarantined",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "SNS.InternalErrorException",
+            "SNS.ThrottledException",
+            "SNS.KMSThrottlingException",
+            "States.Timeout"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 4,
+          "BackoffRate": 2
+        }
+      ]
     },
-    "Quarantined": {"Type": "Succeed"},
+    "Quarantined": {
+      "Type": "Succeed"
+    },
     "MarkFailed": {
       "Type": "Task",
       "Resource": "arn:aws:states:::dynamodb:updateItem",
       "Parameters": {
         "TableName": "${FilesTableName}",
-        "Key": {"file_id": {"S.$": "$.file_id"}},
-        "UpdateExpression": "SET #s = :s, #e = :e, updated_at = :u",
-        "ExpressionAttributeNames": {"#s": "status", "#e": "error"},
+        "Key": {
+          "file_id": {
+            "S.$": "$.file_id"
+          }
+        },
+        "UpdateExpression": "SET #s = :s, #e = :e, #c = :c, updated_at = :u",
+        "ExpressionAttributeNames": {
+          "#s": "status",
+          "#e": "error",
+          "#c": "cause"
+        },
         "ExpressionAttributeValues": {
-          ":s": {"S": "FAILED"},
-          ":e": {"S.$": "$.error.Error"},
-          ":u": {"S.$": "$$.State.EnteredTime"}
+          ":s": {
+            "S": "FAILED"
+          },
+          ":e": {
+            "S.$": "$.error.Error"
+          },
+          ":u": {
+            "S.$": "$$.State.EnteredTime"
+          },
+          ":c": {
+            "S.$": "$.error.Cause"
+          }
         }
       },
       "ResultPath": null,
-      "Next": "Failed"
+      "Next": "Failed",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ProvisionedThroughputExceededException",
+            "DynamoDB.ThrottlingException",
+            "DynamoDB.InternalServerErrorException",
+            "DynamoDB.RequestLimitExceeded",
+            "States.Timeout"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 4,
+          "BackoffRate": 2
+        }
+      ]
     },
-    "Failed": {"Type": "Fail", "Error": "IntakeFailed", "Cause": "A pipeline step failed; see the file's DynamoDB record and the execution history."}
+    "Failed": {
+      "Type": "Fail",
+      "Error": "IntakeFailed",
+      "Cause": "A pipeline step failed; see the file's DynamoDB record and the execution history."
+    }
   }
 }
