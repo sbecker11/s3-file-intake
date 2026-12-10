@@ -1,0 +1,153 @@
+{
+  "Comment": "s3-file-intake: classify a queued file, then transform it to processed/ or quarantine it, recording the outcome in DynamoDB.",
+  "StartAt": "Classify",
+  "States": {
+    "Classify": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ClassifyFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": {
+        "valid.$": "$.Payload.valid",
+        "format.$": "$.Payload.format",
+        "reason.$": "$.Payload.reason"
+      },
+      "ResultPath": "$.classification",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed"}],
+      "Next": "IsValid"
+    },
+    "IsValid": {
+      "Type": "Choice",
+      "Choices": [{"Variable": "$.classification.valid", "BooleanEquals": true, "Next": "Transform"}],
+      "Default": "Quarantine"
+    },
+    "Transform": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${TransformFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": {
+        "output_key.$": "$.Payload.output_key",
+        "records.$": "$.Payload.records"
+      },
+      "ResultPath": "$.transform",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed"}],
+      "Next": "MarkProcessed"
+    },
+    "MarkProcessed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${FilesTableName}",
+        "Key": {"file_id": {"S.$": "$.file_id"}},
+        "UpdateExpression": "SET #s = :s, #f = :f, output_key = :o, records = :r, updated_at = :u",
+        "ExpressionAttributeNames": {"#s": "status", "#f": "format"},
+        "ExpressionAttributeValues": {
+          ":s": {"S": "PROCESSED"},
+          ":f": {"S.$": "$.classification.format"},
+          ":o": {"S.$": "$.transform.output_key"},
+          ":r": {"N.$": "States.Format('{}', $.transform.records)"},
+          ":u": {"S.$": "$$.State.EnteredTime"}
+        }
+      },
+      "ResultPath": null,
+      "Next": "Processed"
+    },
+    "Processed": {"Type": "Succeed"},
+    "Quarantine": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${QuarantineFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": {"quarantine_key.$": "$.Payload.quarantine_key"},
+      "ResultPath": "$.quarantine",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed"}],
+      "Next": "MarkQuarantined"
+    },
+    "MarkQuarantined": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${FilesTableName}",
+        "Key": {"file_id": {"S.$": "$.file_id"}},
+        "UpdateExpression": "SET #s = :s, #f = :f, quarantine_key = :q, reason = :r, updated_at = :u",
+        "ExpressionAttributeNames": {"#s": "status", "#f": "format"},
+        "ExpressionAttributeValues": {
+          ":s": {"S": "QUARANTINED"},
+          ":f": {"S.$": "$.classification.format"},
+          ":q": {"S.$": "$.quarantine.quarantine_key"},
+          ":r": {"S.$": "$.classification.reason"},
+          ":u": {"S.$": "$$.State.EnteredTime"}
+        }
+      },
+      "ResultPath": null,
+      "Next": "NotifyQuarantined"
+    },
+    "NotifyQuarantined": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${AlertsTopicArn}",
+        "Subject": "s3-file-intake: file quarantined",
+        "Message": {
+          "event": "file.quarantined",
+          "file_id.$": "$.file_id",
+          "key.$": "$.key",
+          "quarantine_key.$": "$.quarantine.quarantine_key",
+          "reason.$": "$.classification.reason"
+        }
+      },
+      "ResultPath": null,
+      "Next": "Quarantined"
+    },
+    "Quarantined": {"Type": "Succeed"},
+    "MarkFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${FilesTableName}",
+        "Key": {"file_id": {"S.$": "$.file_id"}},
+        "UpdateExpression": "SET #s = :s, #e = :e, updated_at = :u",
+        "ExpressionAttributeNames": {"#s": "status", "#e": "error"},
+        "ExpressionAttributeValues": {
+          ":s": {"S": "FAILED"},
+          ":e": {"S.$": "$.error.Error"},
+          ":u": {"S.$": "$$.State.EnteredTime"}
+        }
+      },
+      "ResultPath": null,
+      "Next": "Failed"
+    },
+    "Failed": {"Type": "Fail", "Error": "IntakeFailed", "Cause": "A pipeline step failed; see the file's DynamoDB record and the execution history."}
+  }
+}

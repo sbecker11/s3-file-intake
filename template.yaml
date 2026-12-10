@@ -1,0 +1,504 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  s3-file-intake: serverless file-intake pipeline. Uploads to S3 are validated,
+  transformed and routed by Lambda, SQS and Step Functions; status is kept in
+  DynamoDB and exposed through API Gateway; EventBridge drives intake, the daily
+  report and failure alerts; SNS carries alerts.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: Deployment stage, used in the API stage name and resource tags.
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional email address subscribed to the alerts topic (confirm the subscription email).
+  MaxFileBytes:
+    Type: Number
+    Default: 10485760
+    MinValue: 1
+    Description: Largest file accepted for processing, in bytes (default 10 MiB).
+  AllowedExtensions:
+    Type: String
+    Default: "csv,json,jsonl,txt"
+    Description: Comma-separated file extensions accepted for processing.
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    CodeUri: src/
+    Timeout: 30
+    MemorySize: 256
+    Tracing: Active
+    LoggingConfig:
+      LogFormat: JSON
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref FilesTable
+        BUCKET_NAME: !Ref IntakeBucket
+        TOPIC_ARN: !Ref AlertsTopic
+        MAX_FILE_BYTES: !Ref MaxFileBytes
+        ALLOWED_EXTENSIONS: !Ref AllowedExtensions
+        STAGE: !Ref Stage
+    Tags:
+      project: s3-file-intake
+      stage: !Ref Stage
+
+Resources:
+  # ---------------------------------------------------------------- storage
+  IntakeBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      NotificationConfiguration:
+        EventBridgeConfiguration:
+          EventBridgeEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-incoming-after-7-days
+            Status: Enabled
+            Prefix: incoming/
+            ExpirationInDays: 7
+          - Id: processed-to-standard-ia-after-30-days
+            Status: Enabled
+            Prefix: processed/
+            Transitions:
+              - StorageClass: STANDARD_IA
+                TransitionInDays: 30
+          - Id: expire-quarantine-after-90-days
+            Status: Enabled
+            Prefix: quarantine/
+            ExpirationInDays: 90
+          - Id: expire-noncurrent-versions-after-30-days
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+          - Id: abort-incomplete-multipart-after-7-days
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+          - Id: remove-expired-delete-markers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+      Tags:
+        - Key: project
+          Value: s3-file-intake
+
+  IntakeBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref IntakeBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt IntakeBucket.Arn
+              - !Sub "${IntakeBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  FilesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: file_id
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: updated_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: file_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: status-index
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: updated_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # ---------------------------------------------------------------- messaging
+  IntakeDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  IntakeQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 180
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt IntakeDeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      KmsMasterKeyId: alias/aws/sns
+
+  AlertsTopicEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # ---------------------------------------------------------------- intake path
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Records each new incoming/ object in DynamoDB and queues it for processing.
+      Handler: ingest.app.handler
+      Environment:
+        Variables:
+          QUEUE_URL: !Ref IntakeQueue
+      Events:
+        ObjectCreated:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source: [aws.s3]
+              detail-type: [Object Created]
+              detail:
+                bucket:
+                  name: [!Ref IntakeBucket]
+                object:
+                  key: [{prefix: incoming/}]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FilesTable
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt IntakeQueue.QueueName
+
+  DispatchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Starts one Step Functions execution per queued file (idempotent per file version).
+      Handler: dispatch.app.handler
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref IntakeStateMachine
+      Events:
+        Queue:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt IntakeQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes: [ReportBatchItemFailures]
+      Policies:
+        - StepFunctionsExecutionPolicy:
+            StateMachineName: !GetAtt IntakeStateMachine.Name
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FilesTable
+
+  ClassifyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Validates an incoming file (extension, size, parseable content) and detects its format.
+      Handler: classify.app.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [s3:GetObject, s3:GetObjectVersion]
+              Resource: !Sub "${IntakeBucket.Arn}/incoming/*"
+
+  TransformFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Converts a valid file to JSON Lines (or copies text) under processed/.
+      Handler: transform.app.handler
+      MemorySize: 512
+      Timeout: 120
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [s3:GetObject, s3:GetObjectVersion]
+              Resource: !Sub "${IntakeBucket.Arn}/incoming/*"
+            - Effect: Allow
+              Action: [s3:PutObject]
+              Resource: !Sub "${IntakeBucket.Arn}/processed/*"
+
+  QuarantineFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Copies an invalid file to quarantine/ with its rejection reason.
+      Handler: quarantine.app.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [s3:GetObject, s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectVersionTagging]
+              Resource: !Sub "${IntakeBucket.Arn}/incoming/*"
+            - Effect: Allow
+              Action: [s3:PutObject, s3:PutObjectTagging]
+              Resource: !Sub "${IntakeBucket.Arn}/quarantine/*"
+
+  IntakeStateMachineLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
+
+  IntakeStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      DefinitionUri: statemachine/intake.asl.json
+      DefinitionSubstitutions:
+        ClassifyFunctionArn: !GetAtt ClassifyFunction.Arn
+        TransformFunctionArn: !GetAtt TransformFunction.Arn
+        QuarantineFunctionArn: !GetAtt QuarantineFunction.Arn
+        FilesTableName: !Ref FilesTable
+        AlertsTopicArn: !Ref AlertsTopic
+      Tracing:
+        Enabled: true
+      Logging:
+        Level: ERROR
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt IntakeStateMachineLogGroup.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ClassifyFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref TransformFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref QuarantineFunction
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FilesTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt AlertsTopic.TopicName
+        - Statement:
+            # Step Functions log delivery; these actions only support Resource "*".
+            - Effect: Allow
+              Action:
+                - logs:CreateLogDelivery
+                - logs:GetLogDelivery
+                - logs:UpdateLogDelivery
+                - logs:DeleteLogDelivery
+                - logs:ListLogDeliveries
+                - logs:PutResourcePolicy
+                - logs:DescribeResourcePolicies
+                - logs:DescribeLogGroups
+              Resource: "*"
+
+  # ---------------------------------------------------------------- API
+  IntakeApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: !Ref Stage
+      TracingEnabled: true
+      Auth:
+        ApiKeyRequired: true
+        UsagePlan:
+          CreateUsagePlan: PER_API
+          Throttle:
+            BurstLimit: 20
+            RateLimit: 10
+          Quota:
+            Limit: 5000
+            Period: MONTH
+
+  UploadUrlFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: POST /uploads - returns a presigned PUT URL under incoming/<file_id>/.
+      Handler: upload_url.app.handler
+      Events:
+        CreateUpload:
+          Type: Api
+          Properties:
+            RestApiId: !Ref IntakeApi
+            Path: /uploads
+            Method: post
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [s3:PutObject]
+              Resource: !Sub "${IntakeBucket.Arn}/incoming/*"
+
+  StatusFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: GET /files/{fileId} - returns a file's processing status.
+      Handler: status.app.handler
+      Events:
+        GetFile:
+          Type: Api
+          Properties:
+            RestApiId: !Ref IntakeApi
+            Path: /files/{fileId}
+            Method: get
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref FilesTable
+
+  # ---------------------------------------------------------------- scheduled + event-driven ops
+  ReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Daily summary of files by status over the last 24 hours, published to SNS.
+      Handler: report.app.handler
+      Events:
+        Daily:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 14 * * ? *)
+            ScheduleExpressionTimezone: UTC
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref FilesTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt AlertsTopic.TopicName
+
+  FailureFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Marks a file FAILED and alerts SNS when its Step Functions execution fails, times out or aborts.
+      Handler: failure.app.handler
+      Events:
+        ExecutionFailed:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source: [aws.states]
+              detail-type: [Step Functions Execution Status Change]
+              detail:
+                status: [FAILED, TIMED_OUT, ABORTED]
+                stateMachineArn: [!Ref IntakeStateMachine]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FilesTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt AlertsTopic.TopicName
+
+  # ---------------------------------------------------------------- alarms
+  DeadLetterQueueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Messages landed in the intake dead-letter queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt IntakeDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  IngestErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: IngestFunction reported errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref IngestFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  DispatchErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: DispatchFunction reported errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DispatchFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  ExecutionsFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Intake state machine executions failed.
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Ref IntakeStateMachine
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+Outputs:
+  BucketName:
+    Description: Intake bucket. Upload to incoming/ to start processing.
+    Value: !Ref IntakeBucket
+  ApiUrl:
+    Description: Base URL of the intake API (requires the x-api-key header).
+    Value: !Sub "https://${IntakeApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}"
+  ApiKeyId:
+    Description: ID of the generated API key; read its value with `aws apigateway get-api-key --api-key <id> --include-value`.
+    Value: !Ref IntakeApiApiKey
+  TableName:
+    Description: DynamoDB table holding one status record per file.
+    Value: !Ref FilesTable
+  StateMachineArn:
+    Description: Intake Step Functions state machine.
+    Value: !Ref IntakeStateMachine
+  QueueUrl:
+    Description: Intake SQS queue.
+    Value: !Ref IntakeQueue
+  DeadLetterQueueUrl:
+    Description: Intake dead-letter queue.
+    Value: !Ref IntakeDeadLetterQueue
+  AlertsTopicArn:
+    Description: SNS topic for quarantine notices, failures, alarms and the daily report.
+    Value: !Ref AlertsTopic

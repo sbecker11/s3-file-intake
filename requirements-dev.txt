@@ -1,0 +1,6 @@
+boto3>=1.35
+moto[s3,sqs,dynamodb,sns,stepfunctions]>=5.0
+pytest>=8
+pytest-cov>=5
+ruff>=0.6
+cfn-lint>=1.0
