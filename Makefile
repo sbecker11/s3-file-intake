@@ -1,0 +1,47 @@
+# s3-file-intake developer commands. Run `make help` for a list.
+STACK ?= s3-file-intake-dev
+REGION ?= us-west-2
+PYTHON ?= python
+
+.DEFAULT_GOAL := help
+.PHONY: help install lint test validate build deploy smoke logs destroy
+
+help: ## List targets
+	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+
+install: ## Install development dependencies
+	$(PYTHON) -m pip install -r requirements-dev.txt
+
+lint: ## Ruff and cfn-lint
+	ruff check src tests
+	ruff format --check src tests
+	cfn-lint template.yaml
+
+test: ## Unit tests with the 85% branch-coverage gate
+	$(PYTHON) -m pytest --cov=src --cov-branch --cov-report=term-missing --cov-fail-under=85
+
+validate: ## sam validate --lint
+	sam validate --lint --region $(REGION)
+
+build: ## sam build
+	sam build
+
+deploy: build ## sam deploy (first time: run `sam deploy --guided` instead)
+	sam deploy
+
+smoke: ## Deployed smoke test against $(STACK)
+	AWS_REGION=$(REGION) bash scripts/smoke_test.sh $(STACK)
+
+logs: ## Tail logs for every function in $(STACK)
+	sam logs --stack-name $(STACK) --region $(REGION) --tail
+
+destroy: ## Empty the versioned bucket, then delete $(STACK)
+	@BUCKET=$$(aws cloudformation describe-stacks --stack-name $(STACK) --region $(REGION) \
+	  --query "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue" --output text); \
+	if [ -n "$$BUCKET" ] && [ "$$BUCKET" != "None" ]; then \
+	  echo "Deleting every object version and delete marker in $$BUCKET"; \
+	  $(PYTHON) -c "import boto3, sys; boto3.resource('s3', region_name='$(REGION)').Bucket(sys.argv[1]).object_versions.delete()" "$$BUCKET"; \
+	else \
+	  echo "No BucketName output on $(STACK); skipping bucket cleanup"; \
+	fi
+	sam delete --stack-name $(STACK) --region $(REGION) --no-prompts

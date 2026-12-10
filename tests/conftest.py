@@ -263,7 +263,8 @@ def sfn_status_event():
                 "status": status,
                 "startDate": 1765368000000,
                 "stopDate": 1765368300000,
-                "input": execution_input if isinstance(execution_input, str) or execution_input is None
+                "input": execution_input
+                if isinstance(execution_input, str) or execution_input is None
                 else json.dumps(execution_input),
                 "output": None,
                 "error": error,

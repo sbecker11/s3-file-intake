@@ -83,9 +83,7 @@ def test_bucket_hardening_and_lifecycle(resources):
         "remove-expired-delete-markers",
     }
     statements = resources["IntakeBucketPolicy"]["Properties"]["PolicyDocument"]["Statement"]
-    assert any(
-        s["Effect"] == "Deny" and s["Condition"]["Bool"]["aws:SecureTransport"] == "false" for s in statements
-    )
+    assert any(s["Effect"] == "Deny" and s["Condition"]["Bool"]["aws:SecureTransport"] == "false" for s in statements)
 
 
 def test_queue_has_dead_letter_queue(resources):

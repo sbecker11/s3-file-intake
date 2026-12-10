@@ -76,7 +76,8 @@ has `"classification": {"valid": bool, "format": str, "reason": str|null}`.
 ### `ingest` — trigger: EventBridge S3 "Object Created" (`detail.object.key` starts with `incoming/`)
 1. Read `detail.bucket.name`, `detail.object.key` (URL-decoded form is what EventBridge sends — use as-is),
    `size`, `etag`, `version-id` (may be absent → "").
-2. `file_id, filename = keys.parse_incoming_key(key)`; if `file_id` is None use `keys.new_file_id()`.
+2. `file_id, filename = keys.parse_incoming_key(key)`; if `file_id` is None use
+   `keys.direct_upload_file_id(bucket, key)` (stable per object, so duplicate events are detected).
    Ignore (return `{"status": "ignored"}`) keys ending in `/` (folder markers).
 3. `records.put_new({... status RECEIVED, received_at=updated_at=now ...})`. If it returns False
    (duplicate event for the same version) return `{"status": "duplicate", "file_id": ...}` and send nothing.
@@ -92,7 +93,9 @@ Any other exception for a record → add `{"itemIdentifier": messageId}` to fail
 (bad JSON / missing file_id) is logged and **dropped** (not retried). Return `{"batchItemFailures": [...]}`.
 
 ### `classify` — Step Functions task (input: execution input)
-Return `{"valid": bool, "format": "csv"|"json"|"jsonl"|"txt"|"unknown", "reason": str|None}`; `reason` is a
+Return `{"valid": bool, "format": "csv"|"json"|"jsonl"|"txt"|"unknown", "reason": str|None}`;
+`format` comes from the extension (it is "unknown" only when the extension is not allowed), also for
+invalid results; `reason` is a
 short machine-friendly string when invalid (e.g. `"extension_not_allowed"`, `"too_large"`, `"empty"`,
 `"invalid_csv"`, `"invalid_json"`, `"invalid_jsonl"`, `"not_utf8"`) and `None` when valid.
 Rules, in order: extension (from `filename`) must be in `config.allowed_extensions()` else `format`
@@ -105,7 +108,8 @@ non-blank line a JSON object; txt: any UTF-8 text. Never raise for bad content �
 Write `keys.processed_key(file_id, filename, format)`:
 csv → one JSON object per data row keyed by header; json object → 1 line; json array → one line per element;
 jsonl → re-serialised compact lines (blank lines dropped); txt → byte copy. Output content type
-`application/x-ndjson` (txt: `text/plain`). Put with `Metadata={"source-key": key, "source-version": version_id, "file-id": file_id}`.
+`application/x-ndjson` (txt: `text/plain`). Put with `Metadata={"source-key": quote(key, safe="/"),
+"source-version": version_id, "file-id": file_id}` (S3 metadata must be ASCII, so the key is URL-encoded).
 Return `{"output_key": str, "records": int}` (txt: number of lines).
 
 ### `quarantine` — Step Functions task (input: state with `classification.valid == false`)
@@ -116,8 +120,9 @@ Return `{"quarantine_key": str}`.
 ## Agent B — API, schedule and failure path
 
 ### `upload_url` — `POST /uploads` (API key required)
-Body JSON `{"filename": str}`. 400 if body missing/invalid JSON/filename missing; 400 `extension_not_allowed`
-(message lists allowed extensions) if the extension is not allowed. Otherwise `file_id = keys.new_file_id()`,
+Body JSON `{"filename": str}` (base64 bodies are decoded). 400 if the body is missing, not a JSON object,
+or has no string `filename`; 400 `{"error": "extension_not_allowed", "message": "...", "allowed_extensions": [...]}`
+if the extension of the sanitised filename is not allowed. Otherwise `file_id = keys.new_file_id()`,
 `key = keys.incoming_key(file_id, filename)`, presigned `put_object` URL (Bucket, Key) expiring in 900 s.
 Respond 201 `{"file_id", "key", "upload_url", "expires_in": 900, "method": "PUT"}` via `common.http`.
 
@@ -138,7 +143,8 @@ Parse `detail.input` (JSON string) for `file_id`; if missing/unparseable, log an
 with `file_id: null`. If the record exists and is not already FAILED/PROCESSED/QUARANTINED,
 `records.set_status(file_id, FAILED, error=detail.error or detail.status, cause=(detail.cause or "")[:1000])`.
 Publish Subject `"s3-file-intake: processing failed"`, Message JSON
-`{"event": "file.failed", "file_id", "status": detail.status, "execution_arn", "error", "cause"}`.
+`{"event": "file.failed", "file_id", "status": detail.status, "execution_arn", "error", "cause"}` with the same
+`error` and truncated `cause` written to the record. A record that disappears before the update is logged, not raised.
 Return that message dict.
 
 ## Agent C — delivery

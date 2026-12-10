@@ -48,8 +48,9 @@ def test_records_put_new_is_idempotent_per_version(resources):
 
 def test_records_set_status_and_to_json(resources):
     fid = keys.new_file_id()
-    records.put_new({"file_id": fid, "status": records.RECEIVED, "version_id": "", "size": 5,
-                     "updated_at": records.now_iso()})
+    records.put_new(
+        {"file_id": fid, "status": records.RECEIVED, "version_id": "", "size": 5, "updated_at": records.now_iso()}
+    )
     records.set_status(fid, records.QUEUED, execution_arn="arn:x")
     item = records.get(fid)
     assert item["status"] == records.QUEUED and item["execution_arn"] == "arn:x"
