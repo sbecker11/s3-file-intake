@@ -3,7 +3,7 @@
 #
 # Usage: generator/run.sh [stack-name]            (default s3-file-intake-dev)
 # Env:   SEED (42) POPULATION (100) STATE (Utah) FAULT_RATE (0.10) REFERENCE_DATE (today, YYYYMMDD)
-#        AWS_REGION (us-west-2) KEEP_OUTPUT=1 to keep the Synthea output directory
+#        AWS_REGION (us-west-2) KEEP_OUTPUT=1 to keep the Synthea output directory, VERIFY=0 to skip verify
 # Needs: java 17+, python with requirements-dev.txt, aws CLI v2 with credentials, curl, jq.
 set -euo pipefail
 
@@ -66,6 +66,11 @@ cd "$REPO"
 status=0
 "$PYTHON" -m generator.upload --out-dir "$OUT" --api-url "$API_URL" --run-id "$RUN_ID" \
   --fault-rate "$FAULT_RATE" --seed "$SEED" --manifest "$RUNS/$RUN_ID/manifest.json" || status=$?
+
+if [[ "$status" == 0 && "${VERIFY:-1}" == 1 ]]; then
+  echo "Verifying pipeline outcomes (up to 10 minutes)"
+  "$PYTHON" -m generator.verify --manifest "$RUNS/$RUN_ID/manifest.json" --api-url "$API_URL" || status=$?
+fi
 
 [[ "${KEEP_OUTPUT:-0}" == 1 ]] || rm -rf "$OUT"
 echo "Manifest: $RUNS/$RUN_ID/manifest.json"

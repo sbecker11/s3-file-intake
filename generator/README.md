@@ -22,7 +22,9 @@ SEED=7 POPULATION=200 generator/run.sh # override any setting
 Output is CSV (`csv/*.csv`) and FHIR R4 bundles (`fhir/*.json`, including hospital and practitioner
 bundles). Each run writes `generator/runs/<run_id>/manifest.json` (git-ignored) listing every piece with
 its `file_id`, fault and expected outcome. `run.sh` exits non-zero if any upload errored or a fault
-did not behave as planned at upload time.
+did not behave as planned at upload time. It then runs `generator.verify`, which polls
+`GET /files/{id}` until every uploaded piece is terminal and checks it reached the expected status and
+quarantine reason (`VERIFY=0` skips this; re-run alone with `make verify RUN_ID=<run_id>`).
 
 ## Filename convention (contract v2)
 

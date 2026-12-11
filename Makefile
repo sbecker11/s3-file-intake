@@ -4,7 +4,7 @@ REGION ?= us-west-2
 PYTHON ?= python
 
 .DEFAULT_GOAL := help
-.PHONY: help install lint test validate build deploy smoke generate logs destroy
+.PHONY: help install lint test validate build deploy smoke generate verify logs destroy
 
 help: ## List targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -35,6 +35,14 @@ smoke: ## Deployed smoke test against $(STACK)
 
 generate: ## Synthea run uploaded through $(STACK) (see generator/README.md)
 	AWS_REGION=$(REGION) bash generator/run.sh $(STACK)
+
+verify: ## Check a run's pipeline outcomes: make verify RUN_ID=<run_id>
+	@test -n "$(RUN_ID)" || { echo "usage: make verify RUN_ID=<run_id>"; exit 2; }
+	@OUT=$$(aws cloudformation describe-stacks --stack-name $(STACK) --region $(REGION) --query 'Stacks[0].Outputs' --output json); \
+	API_URL=$$(echo "$$OUT" | jq -r '.[] | select(.OutputKey=="ApiUrl") | .OutputValue'); \
+	KEY_ID=$$(echo "$$OUT" | jq -r '.[] | select(.OutputKey=="ApiKeyId") | .OutputValue'); \
+	INTAKE_API_KEY=$$(aws apigateway get-api-key --api-key "$$KEY_ID" --include-value --region $(REGION) --query value --output text) \
+	$(PYTHON) -m generator.verify --manifest generator/runs/$(RUN_ID)/manifest.json --api-url "$$API_URL"
 
 logs: ## Tail logs for every function in $(STACK)
 	sam logs --stack-name $(STACK) --region $(REGION) --tail
