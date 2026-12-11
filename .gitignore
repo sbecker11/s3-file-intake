@@ -11,3 +11,7 @@ htmlcov/
 samconfig-local.toml
 .DS_Store
 generator/runs/
+analytics/target/
+analytics/logs/
+analytics/dbt_packages/
+site/

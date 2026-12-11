@@ -225,3 +225,10 @@ make destroy    # empty the versioned bucket, then sam delete
 
 See [docs/DEPLOY.md](docs/DEPLOY.md) for prerequisites, the first guided deploy, a manual walkthrough, the
 smoke test, GitHub OIDC setup for CI deploys, cost notes and teardown.
+
+## Round two: analytics
+
+Synthea synthetic patients (`generator/`) flow through the same pipeline into `silver/<table>/dt=…/`, which Glue
+exposes as tables (partition projection). dbt-athena (`analytics/`) builds deduplicated staging views and gold
+Parquet tables (`claims_by_payer_month`, `encounters_monthly`, `top_conditions`); `bi_report/` renders them,
+with pipeline quality from DynamoDB, into a static HTML report. See `docs/ROUND2_PLAN.md` and `docs/DEPLOY.md`.

@@ -1,0 +1,14 @@
+# Used with --profiles-dir analytics (make dbt-build). Values come from the stack outputs; see Makefile.
+s3_file_intake:
+  target: dev
+  outputs:
+    dev:
+      type: athena
+      region_name: "{{ env_var('AWS_REGION', 'us-west-2') }}"
+      database: awsdatacatalog
+      schema: "{{ env_var('DBT_GLUE_DATABASE', 's3_file_intake_dev') }}"
+      work_group: "{{ env_var('DBT_ATHENA_WORKGROUP', 's3-file-intake-dev-analytics') }}"
+      s3_staging_dir: "s3://{{ env_var('DBT_BUCKET', 'unset-bucket') }}/athena-results/"
+      s3_data_dir: "s3://{{ env_var('DBT_BUCKET', 'unset-bucket') }}/gold/"
+      s3_data_naming: table
+      threads: 4

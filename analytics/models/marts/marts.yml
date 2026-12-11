@@ -1,0 +1,28 @@
+version: 2
+
+models:
+  - name: claims_by_payer_month
+    description: Claim cost and payer coverage per payer per month (gold, Parquet).
+    data_tests:
+      - dbt_utils_free_unique_combination:
+          arguments: {columns: [month_start, payer_id]}
+    columns:
+      - name: month_start
+        data_tests: [not_null]
+      - name: encounters
+        data_tests: [not_null]
+  - name: encounters_monthly
+    description: Encounter counts, patients and average claim cost per month and encounter class.
+    data_tests:
+      - dbt_utils_free_unique_combination:
+          arguments: {columns: [month_start, encounter_class]}
+    columns:
+      - name: month_start
+        data_tests: [not_null]
+  - name: top_conditions
+    description: Conditions ranked by distinct patients diagnosed.
+    columns:
+      - name: code
+        data_tests: [not_null, unique]
+      - name: condition_rank
+        data_tests: [not_null]

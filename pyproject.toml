@@ -10,7 +10,7 @@ testpaths = ["tests"]
 addopts = "-q"
 
 [tool.coverage.run]
-source = ["src", "generator"]
+source = ["src", "generator", "bi_report"]
 branch = true
 
 [tool.coverage.report]
@@ -20,7 +20,7 @@ skip_covered = true
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-src = ["src", "tests", "generator"]
+src = ["src", "tests", "generator", "bi_report"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]

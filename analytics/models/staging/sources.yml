@@ -1,0 +1,19 @@
+version: 2
+
+sources:
+  - name: silver
+    description: Silver tables over s3://<bucket>/silver/<table>/dt=YYYY-MM-DD/ (Glue, partition projection, all strings).
+    schema: "{{ env_var('DBT_GLUE_DATABASE', 's3_file_intake_dev') }}"
+    loaded_at_field: "cast(date_parse(dt, '%Y-%m-%d') as timestamp)"
+    freshness:  # the generator runs weekly
+      warn_after: {count: 8, period: day}
+      error_after: {count: 15, period: day}
+    tables:
+      - name: patients
+      - name: encounters
+      - name: conditions
+      - name: payers
+      - name: claims
+        freshness: null
+      - name: claims_transactions
+        freshness: null

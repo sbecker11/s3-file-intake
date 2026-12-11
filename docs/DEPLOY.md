@@ -243,3 +243,13 @@ aws athena start-query-execution --work-group s3-file-intake-dev-analytics \
 aws athena get-query-results --query-execution-id <id> --region us-west-2
 ```
 Round-one objects under `processed/` are not moved; they stay until you delete them.
+
+## Round two: gold layer and report
+
+```bash
+make install                 # adds dbt-core + dbt-athena-community
+make dbt-build               # staging views + gold Parquet tables in s3://<bucket>/gold/, then dbt tests + freshness
+make report                  # site/index.html and site/data.json; open site/index.html
+```
+`dbt build` must pass with no errors (warnings on `accepted_values` are allowed). If a staging model fails on a
+missing column, run `scripts/check_silver_schema.py` first: the silver column names may differ from the schema.

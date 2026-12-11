@@ -38,14 +38,34 @@ jobs:
 
       - name: Ruff
         run: |
-          ruff check src tests generator scripts
-          ruff format --check src tests generator scripts
+          ruff check src tests generator scripts bi_report
+          ruff format --check src tests generator scripts bi_report
 
       - name: cfn-lint
         run: cfn-lint template.yaml
 
       - name: Pytest with coverage gate
-        run: python -m pytest --cov=src --cov=generator --cov-branch --cov-report=term-missing --cov-fail-under=85
+        run: python -m pytest --cov=src --cov=generator --cov=bi_report --cov-branch --cov-report=term-missing --cov-fail-under=85
+
+  dbt:
+    name: dbt parse
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: analytics/requirements.txt
+
+      - name: Install dbt
+        run: pip install -r analytics/requirements.txt
+
+      - name: dbt parse (compile needs Athena; it runs on mini1 in make dbt-build)
+        env:
+          DBT_BUCKET: ci-placeholder
+        run: dbt parse --project-dir analytics --profiles-dir analytics
 
   sam:
     name: SAM validate and build

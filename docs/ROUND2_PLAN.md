@@ -1,7 +1,7 @@
 # Round two: Synthea healthcare-claims analytics
 
-Status: **in progress** — steps 1–3 built on branch `round2-generator` (silver layout, Glue/Athena, generator); dbt, report and
-monitoring next. Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
+Status: **in progress** — steps 1–5 built on branch `round2-generator` (silver, Glue/Athena, generator, dbt gold, BI report); next:
+GitHub Pages publishing, weekly launchd job, EMF metrics (step 6). Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
 deployed and pass `make smoke` before round two starts.
 
 ## Decisions
@@ -40,8 +40,11 @@ deployed and pass `make smoke` before round two starts.
 4. **Gold layer** (`analytics/`, dbt-athena) — staging models over silver; marts written as Parquet to `gold/`:
    `claims_by_payer_month`, `encounters_monthly`, `top_conditions`, `pipeline_quality` (files and quarantine
    reasons by day). dbt tests: `not_null`, `unique`, `relationships`, `accepted_values`, source freshness.
+   **Built** (`make dbt-build`). `pipeline_quality` is read by the report straight from the DynamoDB status-index
+   instead of a dbt mart, since file statuses are not in silver.
 5. **BI report generator** (`report/`) — Python job that runs Athena queries against `gold/` and renders a static
-   HTML report with charts; published to GitHub Pages.
+   HTML report with charts; published to GitHub Pages. **Built** as `bi_report/` (`make report` → `site/`); the
+   name avoids clashing with the `report` Lambda package. Pages publishing comes with step 6.
 6. **Monitoring** — CloudWatch embedded-metric-format custom metrics (files by status, records per table) added
    to `IntakeDashboard`.
 
