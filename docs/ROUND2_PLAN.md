@@ -1,6 +1,6 @@
 # Round two: Synthea healthcare-claims analytics
 
-Status: **planned, not built.** Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
+Status: **in progress** — step 3 (generator) built on branch `round2-generator`; the rest planned. Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
 deployed and pass `make smoke` before round two starts.
 
 ## Decisions
@@ -33,7 +33,8 @@ deployed and pass `make smoke` before round two starts.
 3. **Data generator** (`generator/`) — script that downloads the pinned Synthea jar, runs it with a seed and
    population, then a Python uploader sends each file through `POST /uploads` + presigned PUT (with `size`);
    a fault injector corrupts ~10 % of files (drop data rows, break JSON, invalid UTF-8, oversize) so the
-   quarantine path and alerts get exercised.
+   quarantine path and alerts get exercised. **Built** — see `generator/README.md` (filename convention
+   `<table>__<run_id>__part<NNN>.<ext>`, pieces ≤ MaxFileBytes, manifest per run).
 4. **Gold layer** (`analytics/`, dbt-athena) — staging models over silver; marts written as Parquet to `gold/`:
    `claims_by_payer_month`, `encounters_monthly`, `top_conditions`, `pipeline_quality` (files and quarantine
    reasons by day). dbt tests: `not_null`, `unique`, `relationships`, `accepted_values`, source freshness.

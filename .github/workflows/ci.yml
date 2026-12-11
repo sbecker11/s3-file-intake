@@ -38,14 +38,14 @@ jobs:
 
       - name: Ruff
         run: |
-          ruff check src tests
-          ruff format --check src tests
+          ruff check src tests generator
+          ruff format --check src tests generator
 
       - name: cfn-lint
         run: cfn-lint template.yaml
 
       - name: Pytest with coverage gate
-        run: python -m pytest --cov=src --cov-branch --cov-report=term-missing --cov-fail-under=85
+        run: python -m pytest --cov=src --cov=generator --cov-branch --cov-report=term-missing --cov-fail-under=85
 
   sam:
     name: SAM validate and build

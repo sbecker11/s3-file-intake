@@ -4,7 +4,7 @@ REGION ?= us-west-2
 PYTHON ?= python
 
 .DEFAULT_GOAL := help
-.PHONY: help install lint test validate build deploy smoke logs destroy
+.PHONY: help install lint test validate build deploy smoke generate logs destroy
 
 help: ## List targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -13,12 +13,12 @@ install: ## Install development dependencies
 	$(PYTHON) -m pip install -r requirements-dev.txt
 
 lint: ## Ruff and cfn-lint
-	ruff check src tests
-	ruff format --check src tests
+	ruff check src tests generator
+	ruff format --check src tests generator
 	cfn-lint template.yaml
 
 test: ## Unit tests with the 85% branch-coverage gate
-	$(PYTHON) -m pytest --cov=src --cov-branch --cov-report=term-missing --cov-fail-under=85
+	$(PYTHON) -m pytest --cov=src --cov=generator --cov-branch --cov-report=term-missing --cov-fail-under=85
 
 validate: ## sam validate --lint
 	sam validate --lint --region $(REGION)
@@ -32,6 +32,9 @@ deploy: build ## sam deploy; set ALERT_EMAIL to (re)set the alert address (first
 
 smoke: ## Deployed smoke test against $(STACK)
 	AWS_REGION=$(REGION) bash scripts/smoke_test.sh $(STACK)
+
+generate: ## Synthea run uploaded through $(STACK) (see generator/README.md)
+	AWS_REGION=$(REGION) bash generator/run.sh $(STACK)
 
 logs: ## Tail logs for every function in $(STACK)
 	sam logs --stack-name $(STACK) --region $(REGION) --tail

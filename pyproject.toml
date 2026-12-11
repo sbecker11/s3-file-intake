@@ -5,12 +5,12 @@ description = "Serverless S3 file-intake pipeline on AWS SAM: Lambda, SQS, Step 
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 addopts = "-q"
 
 [tool.coverage.run]
-source = ["src"]
+source = ["src", "generator"]
 branch = true
 
 [tool.coverage.report]
@@ -20,7 +20,7 @@ skip_covered = true
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "tests", "generator"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]

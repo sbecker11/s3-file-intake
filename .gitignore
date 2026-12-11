@@ -10,3 +10,4 @@ htmlcov/
 .env
 samconfig-local.toml
 .DS_Store
+generator/runs/
