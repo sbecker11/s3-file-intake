@@ -187,7 +187,7 @@ make lint       # ruff + cfn-lint
 make test       # pytest with the 85 % coverage gate
 make validate   # sam validate --lint
 make build      # sam build
-make deploy     # sam deploy (first deploy: sam build && sam deploy --guided)
+make deploy     # sam deploy; passes AlertEmail from $ALERT_EMAIL if set (first deploy: sam deploy --guided)
 make smoke      # scripts/smoke_test.sh $(STACK)
 make logs       # sam logs --stack-name $(STACK) --tail
 make destroy    # empty the versioned bucket, then sam delete

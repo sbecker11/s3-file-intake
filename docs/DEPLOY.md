@@ -40,7 +40,13 @@ If you set `AlertEmail`, AWS SNS sends a "Subscription Confirmation" email. **Cl
 alerts will be delivered.
 
 Later deploys: `make deploy` (runs `sam build` then `sam deploy`). Parameters you don't override keep their
-previous values on an existing stack.
+previous values on an existing stack. To set or change the alert address without committing it, export it in
+your shell profile and `make deploy` passes it along:
+
+```bash
+echo 'export ALERT_EMAIL=you@example.com' >> ~/.zshrc   # then open a new terminal
+make deploy
+```
 
 ## Retrieve the API URL and key
 

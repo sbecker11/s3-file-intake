@@ -26,8 +26,9 @@ validate: ## sam validate --lint
 build: ## sam build
 	sam build --region $(REGION)
 
-deploy: build ## sam deploy (first time: run `sam deploy --guided` instead)
-	sam deploy --stack-name $(STACK) --region $(REGION)
+deploy: build ## sam deploy; set ALERT_EMAIL to (re)set the alert address (first time: `sam deploy --guided`)
+	sam deploy --stack-name $(STACK) --region $(REGION) \
+	  $(if $(ALERT_EMAIL),--parameter-overrides AlertEmail=$(ALERT_EMAIL))
 
 smoke: ## Deployed smoke test against $(STACK)
 	AWS_REGION=$(REGION) bash scripts/smoke_test.sh $(STACK)
