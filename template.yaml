@@ -839,12 +839,12 @@ Resources:
               case.insensitive: "true"
           Columns:
             - {Name: id, Type: string}
-            - {Name: patient_id, Type: string}
-            - {Name: provider_id, Type: string}
-            - {Name: primary_patient_insurance_id, Type: string}
-            - {Name: secondary_patient_insurance_id, Type: string}
-            - {Name: department_id, Type: string}
-            - {Name: patient_department_id, Type: string}
+            - {Name: patientid, Type: string}
+            - {Name: providerid, Type: string}
+            - {Name: primarypatientinsuranceid, Type: string}
+            - {Name: secondarypatientinsuranceid, Type: string}
+            - {Name: departmentid, Type: string}
+            - {Name: patientdepartmentid, Type: string}
             - {Name: diagnosis1, Type: string}
             - {Name: diagnosis2, Type: string}
             - {Name: diagnosis3, Type: string}
@@ -853,11 +853,11 @@ Resources:
             - {Name: diagnosis6, Type: string}
             - {Name: diagnosis7, Type: string}
             - {Name: diagnosis8, Type: string}
-            - {Name: referring_provider_id, Type: string}
-            - {Name: appointment_id, Type: string}
-            - {Name: current_illness_date, Type: string}
-            - {Name: service_date, Type: string}
-            - {Name: supervising_provider_id, Type: string}
+            - {Name: referringproviderid, Type: string}
+            - {Name: appointmentid, Type: string}
+            - {Name: currentillnessdate, Type: string}
+            - {Name: servicedate, Type: string}
+            - {Name: supervisingproviderid, Type: string}
             - {Name: status1, Type: string}
             - {Name: status2, Type: string}
             - {Name: statusp, Type: string}
@@ -900,16 +900,16 @@ Resources:
               case.insensitive: "true"
           Columns:
             - {Name: id, Type: string}
-            - {Name: claim_id, Type: string}
-            - {Name: charge_id, Type: string}
-            - {Name: patient_id, Type: string}
+            - {Name: claimid, Type: string}
+            - {Name: chargeid, Type: string}
+            - {Name: patientid, Type: string}
             - {Name: type, Type: string}
             - {Name: amount, Type: string}
             - {Name: method, Type: string}
-            - {Name: from_date, Type: string}
-            - {Name: to_date, Type: string}
-            - {Name: place_of_service, Type: string}
-            - {Name: procedure_code, Type: string}
+            - {Name: fromdate, Type: string}
+            - {Name: todate, Type: string}
+            - {Name: placeofservice, Type: string}
+            - {Name: procedurecode, Type: string}
             - {Name: modifier1, Type: string}
             - {Name: modifier2, Type: string}
             - {Name: diagnosisref1, Type: string}
@@ -917,21 +917,21 @@ Resources:
             - {Name: diagnosisref3, Type: string}
             - {Name: diagnosisref4, Type: string}
             - {Name: units, Type: string}
-            - {Name: department_id, Type: string}
+            - {Name: departmentid, Type: string}
             - {Name: notes, Type: string}
-            - {Name: unit_amount, Type: string}
-            - {Name: transfer_out_id, Type: string}
-            - {Name: transfer_type, Type: string}
+            - {Name: unitamount, Type: string}
+            - {Name: transferoutid, Type: string}
+            - {Name: transfertype, Type: string}
             - {Name: payments, Type: string}
             - {Name: adjustments, Type: string}
             - {Name: transfers, Type: string}
             - {Name: outstanding, Type: string}
-            - {Name: appointment_id, Type: string}
-            - {Name: line_note, Type: string}
-            - {Name: patient_insurance_id, Type: string}
-            - {Name: fee_schedule_id, Type: string}
-            - {Name: provider_id, Type: string}
-            - {Name: supervising_provider_id, Type: string}
+            - {Name: appointmentid, Type: string}
+            - {Name: linenote, Type: string}
+            - {Name: patientinsuranceid, Type: string}
+            - {Name: feescheduleid, Type: string}
+            - {Name: providerid, Type: string}
+            - {Name: supervisingproviderid, Type: string}
 
   SilverConditionsTable:
     Type: AWS::Glue::Table
@@ -1084,8 +1084,6 @@ Resources:
             - {Name: fullurl, Type: string}
             - {Name: resource, Type: string}
             - {Name: request, Type: string}
-            - {Name: search, Type: string}
-            - {Name: response, Type: string}
 
   SilverImagingStudiesTable:
     Type: AWS::Glue::Table
@@ -1121,8 +1119,8 @@ Resources:
             - {Name: patient, Type: string}
             - {Name: encounter, Type: string}
             - {Name: series_uid, Type: string}
-            - {Name: body_site_code, Type: string}
-            - {Name: body_site_description, Type: string}
+            - {Name: bodysite_code, Type: string}
+            - {Name: bodysite_description, Type: string}
             - {Name: modality_code, Type: string}
             - {Name: modality_description, Type: string}
             - {Name: instance_uid, Type: string}
@@ -1164,7 +1162,7 @@ Resources:
             - {Name: encounter, Type: string}
             - {Name: code, Type: string}
             - {Name: description, Type: string}
-            - {Name: cost, Type: string}
+            - {Name: base_cost, Type: string}
 
   SilverMedicationsTable:
     Type: AWS::Glue::Table
@@ -1339,7 +1337,7 @@ Resources:
             - {Name: city, Type: string}
             - {Name: state, Type: string}
             - {Name: county, Type: string}
-            - {Name: fips_county_code, Type: string}
+            - {Name: fips, Type: string}
             - {Name: zip, Type: string}
             - {Name: lat, Type: string}
             - {Name: lon, Type: string}
@@ -1377,12 +1375,12 @@ Resources:
               case.insensitive: "true"
           Columns:
             - {Name: patient, Type: string}
-            - {Name: member_id, Type: string}
-            - {Name: start_year, Type: string}
-            - {Name: end_year, Type: string}
+            - {Name: memberid, Type: string}
+            - {Name: start_date, Type: string}
+            - {Name: end_date, Type: string}
             - {Name: payer, Type: string}
             - {Name: secondary_payer, Type: string}
-            - {Name: ownership, Type: string}
+            - {Name: plan_ownership, Type: string}
             - {Name: owner_name, Type: string}
 
   SilverPayersTable:
