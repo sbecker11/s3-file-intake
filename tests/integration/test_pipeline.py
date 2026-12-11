@@ -124,7 +124,8 @@ def test_valid_csv_ends_processed(resources, s3_object_created_event, sqs_event,
 
     item = resources.item(file_id)
     assert item["status"] == "PROCESSED" and item["format"] == "csv" and int(item["records"]) == 2
-    assert item["output_key"] == keys.processed_key(file_id, "people.csv", "csv")
+    dt = item["output_key"].split("/")[2].removeprefix("dt=")
+    assert item["output_key"] == keys.silver_key(file_id, "people.csv", "csv", dt)
     lines = resources.get_object(item["output_key"]).decode().splitlines()
     assert [json.loads(line) for line in lines] == [{"id": "1", "name": "alpha"}, {"id": "2", "name": "beta"}]
 

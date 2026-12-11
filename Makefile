@@ -13,8 +13,8 @@ install: ## Install development dependencies
 	$(PYTHON) -m pip install -r requirements-dev.txt
 
 lint: ## Ruff and cfn-lint
-	ruff check src tests generator
-	ruff format --check src tests generator
+	ruff check src tests generator scripts
+	ruff format --check src tests generator scripts
 	cfn-lint template.yaml
 
 test: ## Unit tests with the 85% branch-coverage gate

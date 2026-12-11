@@ -75,8 +75,9 @@ def test_bucket_hardening_and_lifecycle(resources):
     assert props["NotificationConfiguration"]["EventBridgeConfiguration"]["EventBridgeEnabled"] is True
     rule_ids = {r["Id"] for r in props["LifecycleConfiguration"]["Rules"]}
     assert rule_ids == {
-        "expire-incoming-after-7-days",
-        "processed-to-standard-ia-after-30-days",
+        "incoming-to-glacier-ir-after-30-days",
+        "silver-to-standard-ia-after-30-days",
+        "expire-athena-results-after-7-days",
         "expire-quarantine-after-90-days",
         "expire-noncurrent-versions-after-30-days",
         "abort-incomplete-multipart-after-7-days",
@@ -116,7 +117,7 @@ def test_no_wildcard_resources_except_log_delivery(resources):
 
 
 def test_s3_permissions_scoped_to_prefixes(resources):
-    allowed = ("incoming/*", "processed/*", "quarantine/*")
+    allowed = ("incoming/*", "silver/*", "quarantine/*")
     for name, st in _statements(resources):
         if any(a.startswith("s3:") for a in st["Action"]):
             sub = st["Resource"]["Sub"]
@@ -157,3 +158,63 @@ def test_asl_has_timeout_and_records_failure_cause():
     asl = json.loads((ROOT / "statemachine" / "intake.asl.json").read_text())
     assert asl["TimeoutSeconds"] > 0
     assert ":c" in asl["States"]["MarkFailed"]["Parameters"]["ExpressionAttributeValues"]
+
+
+# ---------------------------------------------------------------- round two: catalog and query
+def _rule(resources, rule_id):
+    rules = resources["IntakeBucket"]["Properties"]["LifecycleConfiguration"]["Rules"]
+    return next(r for r in rules if r["Id"] == rule_id)
+
+
+def test_bronze_and_silver_lifecycle(resources):
+    bronze = _rule(resources, "incoming-to-glacier-ir-after-30-days")
+    assert bronze["Prefix"] == "incoming/" and "ExpirationInDays" not in bronze
+    assert bronze["Transitions"] == [{"StorageClass": "GLACIER_IR", "TransitionInDays": 30}]
+    assert _rule(resources, "silver-to-standard-ia-after-30-days")["Prefix"] == "silver/"
+    assert _rule(resources, "expire-athena-results-after-7-days")["Prefix"] == "athena-results/"
+
+
+def test_glue_tables_match_schema_file(resources):
+    schema = json.loads((ROOT / "schemas" / "silver_tables.json").read_text())["tables"]
+    tables = {r["Properties"]["TableInput"]["Name"]: r for r in resources.values() if r["Type"] == "AWS::Glue::Table"}
+    assert set(tables) == set(schema)
+    assert "fhir_bundles" in tables and "claims_transactions" in tables
+    for name, res in tables.items():
+        ti = res["Properties"]["TableInput"]
+        assert res["Properties"]["DatabaseName"] == {"Ref": "GlueDatabase"}
+        sd = ti["StorageDescriptor"]
+        assert [c["Name"] for c in sd["Columns"]] == schema[name]
+        assert all(c["Type"] == "string" for c in sd["Columns"])
+        assert sd["SerdeInfo"]["SerializationLibrary"] == "org.openx.data.jsonserde.JsonSerDe"
+        assert sd["Location"] == {"Sub": f"s3://${{IntakeBucket}}/silver/{name}/"}
+        params = ti["Parameters"]
+        assert params["projection.enabled"] == "true" and params["projection.dt.type"] == "date"
+        assert params["projection.dt.format"] == "yyyy-MM-dd"
+        assert params["storage.location.template"] == {"Sub": f"s3://${{IntakeBucket}}/silver/{name}/dt=${{!dt}}/"}
+        assert ti["PartitionKeys"] == [{"Name": "dt", "Type": "string"}]
+
+
+def test_generated_glue_block_is_up_to_date():
+    import subprocess
+    import sys
+
+    result = subprocess.run(  # noqa: S603 - fixed argv
+        [sys.executable, str(ROOT / "scripts" / "gen_glue_tables.py"), "--check"], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_glue_database_name_is_athena_friendly(resources):
+    name = resources["GlueDatabase"]["Properties"]["DatabaseInput"]["Name"]
+    assert name == {"Sub": "s3_file_intake_${Stage}"}
+
+
+def test_athena_workgroup_has_cost_guard_and_results_location(resources, template):
+    props = resources["AthenaWorkGroup"]["Properties"]
+    cfg = props["WorkGroupConfiguration"]
+    assert cfg["EnforceWorkGroupConfiguration"] is True
+    assert 10 * 1024**2 <= cfg["BytesScannedCutoffPerQuery"] <= 10 * 1024**3
+    assert cfg["ResultConfiguration"]["OutputLocation"] == {"Sub": "s3://${IntakeBucket}/athena-results/"}
+    assert cfg["ResultConfiguration"]["EncryptionConfiguration"]["EncryptionOption"] == "SSE_S3"
+    assert props["RecursiveDeleteOption"] is True
+    assert {"GlueDatabaseName", "AthenaWorkGroupName"} <= set(template["Outputs"])

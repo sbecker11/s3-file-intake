@@ -80,7 +80,7 @@ curl -s --upload-file sample.csv "$(jq -r .upload_url <<<"$RESP")"
 
 ```bash
 curl -s -H "x-api-key: $API_KEY" "$API_URL/files/$FILE_ID" | jq
-aws s3 ls "s3://$BUCKET/processed/$FILE_ID/"     # sample.jsonl
+aws s3 ls "s3://$BUCKET/silver/_other/" --recursive | grep "$FILE_ID"   # dt=<today>/<file_id>.jsonl
 ```
 
 **3. Direct upload** (no API). Use a lowercase UUID as the folder so the file keeps that id:
@@ -223,3 +223,23 @@ uploaded, processed and quarantined files.
 
 `sam delete` leaves the SAM-managed artifact bucket (stack `aws-sam-cli-managed-default`), which other SAM
 projects in the account and region may share; delete it separately only if nothing else uses it.
+
+## Round two: silver layer, Glue and Athena
+
+After deploying the `round2-generator` branch:
+
+```bash
+make generate                                   # new run; files now land in silver/<table>/dt=<today>/
+python scripts/check_silver_schema.py "$BUCKET" # compare real column names with schemas/silver_tables.json
+# if anything differs:
+python scripts/check_silver_schema.py "$BUCKET" --write && python scripts/gen_glue_tables.py && make deploy
+```
+
+Then try a query (database `s3_file_intake_dev`, workgroup `s3-file-intake-dev-analytics`):
+
+```bash
+aws athena start-query-execution --work-group s3-file-intake-dev-analytics \
+  --query-string "SELECT gender, count(*) FROM s3_file_intake_dev.patients GROUP BY 1" --region us-west-2
+aws athena get-query-results --query-execution-id <id> --region us-west-2
+```
+Round-one objects under `processed/` are not moved; they stay until you delete them.

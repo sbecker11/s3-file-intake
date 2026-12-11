@@ -38,8 +38,8 @@ jobs:
 
       - name: Ruff
         run: |
-          ruff check src tests generator
-          ruff format --check src tests generator
+          ruff check src tests generator scripts
+          ruff format --check src tests generator scripts
 
       - name: cfn-lint
         run: cfn-lint template.yaml

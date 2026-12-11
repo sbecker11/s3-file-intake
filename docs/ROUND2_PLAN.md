@@ -1,6 +1,7 @@
 # Round two: Synthea healthcare-claims analytics
 
-Status: **in progress** — step 3 (generator) built on branch `round2-generator`; the rest planned. Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
+Status: **in progress** — steps 1–3 built on branch `round2-generator` (silver layout, Glue/Athena, generator); dbt, report and
+monitoring next. Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
 deployed and pass `make smoke` before round two starts.
 
 ## Decisions
@@ -27,9 +28,10 @@ deployed and pass `make smoke` before round two starts.
 1. **Medallion layout** — `incoming/` → `bronze/` (transition to Glacier Instant Retrieval at 30 days instead of
    expiring); `processed/` → `silver/<table>/dt=YYYY-MM-DD/<file_id>.jsonl`, where `<table>` is the Synthea file
    stem (`patients`, `encounters`, `conditions`, `claims`, `claims_transactions`, …) or `fhir_bundles`;
-   `quarantine/` unchanged.
+   `quarantine/` unchanged. **Built.** `incoming/` keeps its name and acts as bronze (no extra copy).
 2. **Catalog and query** — Glue Data Catalog database and silver tables with partition projection (no crawlers);
-   an Athena workgroup with a results location and a per-query bytes-scanned limit as a cost guard.
+   an Athena workgroup with a results location and a per-query bytes-scanned limit as a cost guard. **Built**
+   (columns from `schemas/silver_tables.json`; verify with `scripts/check_silver_schema.py`).
 3. **Data generator** (`generator/`) — script that downloads the pinned Synthea jar, runs it with a seed and
    population, then a Python uploader sends each file through `POST /uploads` + presigned PUT (with `size`);
    a fault injector corrupts ~10 % of files (drop data rows, break JSON, invalid UTF-8, oversize) so the
