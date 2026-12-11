@@ -121,6 +121,7 @@ def test_plan_rate_and_determinism():
     assert [(p.fault, p.piece.data) for p in a] == [(p.fault, p.piece.data) for p in b]
     assert sum(1 for p in a if p.fault) == 2
     assert all(p.expected == "PROCESSED" for p in a if not p.fault)
+    assert len(a) == 22  # 20 intact + 2 faulty copies
     assert sum(1 for p in faults.plan(_pieces(), 0, 7, MAX) if p.fault) == 0
     with pytest.raises(ValueError):
         faults.plan(_pieces(), 1.5, 7, MAX)
@@ -140,7 +141,8 @@ def test_each_fault_breaks_the_file_as_classify_would_see_it():
 
 
 def test_all_faults_used_with_full_rate():
-    planned = faults.plan(_pieces(), 1.0, 1, MAX)
+    planned = [p for p in faults.plan(_pieces(), 1.0, 1, MAX) if p.fault]
+    assert len(planned) == 20
     for p in planned:
         assert p.expected == faults.EXPECTED[p.fault]
         if p.piece.name.endswith(".csv"):
@@ -221,10 +223,15 @@ def test_run_uploads_every_piece_and_summary_matches(tmp_path):
     out = _write_synthea(tmp_path)
     s = FakeSession()
     results = upload.run(out, _client(s), "r1", 0.3, 3, MAX, workers=2)
-    assert len(results) == len(chunking.pieces(out, "r1", MAX))
+    n = len(chunking.pieces(out, "r1", MAX))
+    assert len(results) == n + round(0.3 * n)
     summary = upload.summarize(results)
     assert summary["mismatches"] == []
-    assert summary["faults"] == round(0.3 * len(results))
+    assert summary["faults"] == round(0.3 * n)
+    # every real piece arrives intact, including single-piece tables
+    clean = {r.name for r in results if r.fault is None}
+    assert clean == {p.name for p in chunking.pieces(out, "r1", MAX)}
+    assert all(r.outcome == "uploaded" for r in results if r.fault is None)
     for r in results:
         if r.fault == "oversize":
             assert r.outcome == "rejected:invalid_size" and r.file_id is None
@@ -269,3 +276,28 @@ def test_main(tmp_path, monkeypatch, capsys):
     assert data["run_id"] == "r1" and data["summary"]["mismatches"] == []
     assert len(data["files"]) == data["summary"]["pieces"]
     assert '"pieces"' in capsys.readouterr().out
+
+
+def test_faults_are_extra_copies_and_originals_stay_intact():
+    pieces = [chunking.Piece(f"t{i}__r__part001.csv", f"t{i}", "x.csv", b"A\n1\n") for i in range(10)]
+    planned = faults.plan(pieces, 0.3, 42, MAX, "20261211-s42")
+    assert [p.piece for p in planned[:10]] == pieces and all(p.fault is None for p in planned[:10])
+    bad = planned[10:]
+    assert len(bad) == 3 and all(p.fault for p in bad)
+    assert all(p.piece.name.endswith("__part001-fault.csv") for p in bad)
+    assert all(naming.table_from_filename(p.piece.name) == p.piece.table for p in bad)
+
+
+def test_run_id_changes_which_pieces_get_faults():
+    pieces = [chunking.Piece(f"t{i}__r__part001.csv", f"t{i}", "x.csv", b"A\n1\n") for i in range(40)]
+    picks = {
+        run: {p.piece.table for p in faults.plan(pieces, 0.1, 42, MAX, run) if p.fault}
+        for run in ("20261211-s42", "20261218-s42", "20261225-s42")
+    }
+    assert len({frozenset(v) for v in picks.values()}) > 1
+    again = faults.plan(pieces, 0.1, 42, MAX, "20261211-s42")
+    assert picks["20261211-s42"] == {p.piece.table for p in again if p.fault}
+
+
+def test_fault_name():
+    assert faults.fault_name("encounters__r1__part001.csv") == "encounters__r1__part001-fault.csv"

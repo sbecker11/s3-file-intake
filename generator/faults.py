@@ -1,11 +1,14 @@
 """Deterministic fault injection so the quarantine path and alerts get exercised.
 
-Each fault records the outcome the pipeline should produce, so a run can be checked afterwards.
+Faults are added as corrupted *copies* of real pieces (named ``...part<NNN>-fault.<ext>``); every real
+piece is still uploaded intact, so no silver table loses data. Each fault records the outcome the
+pipeline should produce, so a run can be checked afterwards.
 """
 
 from __future__ import annotations
 
 import random
+import zlib
 from dataclasses import dataclass
 
 from generator.chunking import Piece
@@ -46,19 +49,26 @@ def _choices(piece: Piece) -> list[str]:
     return ["break_json", "invalid_utf8", "oversize"]
 
 
-def plan(pieces: list[Piece], rate: float, seed: int, max_bytes: int) -> list[Planned]:
-    """Corrupt round(rate * n) pieces, chosen and varied by ``seed``; the rest pass through."""
+def fault_name(name: str) -> str:
+    """encounters__r1__part001.csv -> encounters__r1__part001-fault.csv (still parses to the same table)."""
+    stem, dot, ext = name.rpartition(".")
+    return f"{stem}-fault{dot}{ext}"
+
+
+def plan(pieces: list[Piece], rate: float, seed: int, max_bytes: int, run_id: str = "") -> list[Planned]:
+    """All pieces intact, plus round(rate * n) corrupted copies chosen by ``seed`` and ``run_id``.
+
+    Mixing in the run id means weekly runs with the same seed corrupt different pieces.
+    """
     if not 0 <= rate <= 1:
         raise ValueError("rate must be between 0 and 1")
-    rng = random.Random(seed)  # noqa: S311 - reproducible test data, not security
+    rng = random.Random(zlib.crc32(f"{seed}:{run_id}".encode()))  # noqa: S311 - reproducible test data
     n_faults = round(rate * len(pieces))
-    chosen = set(rng.sample(range(len(pieces)), n_faults))
-    planned = []
-    for i, piece in enumerate(pieces):
-        if i in chosen:
-            fault = rng.choice(_choices(piece))
-            bad = Piece(piece.name, piece.table, piece.source, _apply(fault, piece, max_bytes))
-            planned.append(Planned(bad, fault, EXPECTED[fault]))
-        else:
-            planned.append(Planned(piece, None, "PROCESSED"))
+    chosen = sorted(rng.sample(range(len(pieces)), n_faults))
+    planned = [Planned(piece, None, "PROCESSED") for piece in pieces]
+    for i in chosen:
+        piece = pieces[i]
+        fault = rng.choice(_choices(piece))
+        bad = Piece(fault_name(piece.name), piece.table, piece.source, _apply(fault, piece, max_bytes))
+        planned.append(Planned(bad, fault, EXPECTED[fault]))
     return planned

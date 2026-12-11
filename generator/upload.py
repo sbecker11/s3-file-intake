@@ -94,7 +94,7 @@ class IntakeClient:
 def run(
     out_dir: Path, client: IntakeClient, run_id: str, fault_rate: float, seed: int, max_bytes: int, workers: int = 8
 ) -> list[Result]:
-    planned = faults.plan(chunking.pieces(out_dir, run_id, max_bytes), fault_rate, seed, max_bytes)
+    planned = faults.plan(chunking.pieces(out_dir, run_id, max_bytes), fault_rate, seed, max_bytes, run_id)
 
     def one(p: faults.Planned) -> Result:
         r = Result(p.piece.name, p.piece.table, p.piece.source, len(p.piece.data), p.fault, p.expected)

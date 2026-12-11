@@ -1,7 +1,7 @@
 # Synthea data generator
 
 Generates synthetic patients with a pinned Synthea release, splits the output into upload-sized
-pieces, corrupts about 10 % of them on purpose, and sends every piece through the intake API
+pieces, adds corrupted copies of about 10 % of them on purpose (the originals still go through intact), and sends every piece through the intake API
 (`POST /uploads` with `size`, then a PUT to the presigned URL).
 
 ```bash
@@ -12,11 +12,11 @@ SEED=7 POPULATION=200 generator/run.sh # override any setting
 | Setting | Default | Notes |
 |---|---|---|
 | Synthea | v4.0.0, `synthea-with-dependencies.jar` | SHA-256 pinned in `run.sh`; cached in `~/.cache/s3-file-intake/` |
-| `SEED` | 42 | patient and clinician seed; also picks which files get faults |
+| `SEED` | 42 | patient and clinician seed; with the run id, picks which pieces get faulty copies |
 | `POPULATION` | 100 | living patients |
 | `STATE` | Utah | |
 | `REFERENCE_DATE` | today (`YYYYMMDD`) | same seed + same date gives identical data |
-| `FAULT_RATE` | 0.10 | share of pieces corrupted |
+| `FAULT_RATE` | 0.10 | faulty copies added, as a share of the real pieces |
 | `RUN_ID` | `<REFERENCE_DATE>-s<SEED>` | appears in every upload filename |
 
 Output is CSV (`csv/*.csv`) and FHIR R4 bundles (`fhir/*.json`, including hospital and practitioner
@@ -40,6 +40,9 @@ quarantine reason (`VERIFY=0` skips this; re-run alone with `make verify RUN_ID=
   line per entry.
 
 ## Faults
+
+Each fault is an extra upload named `<table>__<run_id>__part<NNN>-fault.<ext>`; the real piece is always
+uploaded unchanged, so every silver table gets complete data.
 
 | Fault | Applied to | Expected outcome |
 |---|---|---|
