@@ -19,6 +19,7 @@ from pathlib import Path
 import requests
 
 TERMINAL = {"PROCESSED", "QUARANTINED", "FAILED"}
+FATAL_STATUSES = {401, 403, 429}  # bad key, quota or throttling: polling on would only hide the cause
 
 
 def actual(record: dict) -> str:
@@ -40,8 +41,10 @@ def verify(
     base = api_url.rstrip("/")
     pending = {f["file_id"]: f for f in manifest["files"] if f["outcome"] == "uploaded" and f["file_id"]}
     seen: dict[str, str] = {}
+    http_errors: dict[str, int] = {}
+    fatal: str | None = None
     deadline = clock() + timeout
-    while True:
+    while fatal is None:
         for fid in list(pending):
             resp = session.get(f"{base}/files/{fid}", headers={"x-api-key": api_key}, timeout=30)
             if resp.status_code == 200:
@@ -49,7 +52,13 @@ def verify(
                 if rec.get("status") in TERMINAL:
                     seen[fid] = actual(rec)
                     del pending[fid]
-        if not pending or clock() >= deadline:
+                continue
+            code = str(resp.status_code)
+            http_errors[code] = http_errors.get(code, 0) + 1
+            if resp.status_code in FATAL_STATUSES:
+                fatal = f"HTTP {code}"
+                break
+        if fatal or not pending or clock() >= deadline:
             break
         sleep(interval)
 
@@ -60,7 +69,7 @@ def verify(
         if got != files[fid]["expected"]
     ]
     mismatches += [
-        {"name": f["name"], "file_id": fid, "expected": f["expected"], "actual": "TIMEOUT"}
+        {"name": f["name"], "file_id": fid, "expected": f["expected"], "actual": fatal or "TIMEOUT"}
         for fid, f in pending.items()
     ]
     counts: dict[str, int] = {}
@@ -70,6 +79,7 @@ def verify(
         "run_id": manifest.get("run_id"),
         "checked": len(seen) + len(pending),
         "counts": counts,
+        "http_errors": http_errors,
         "mismatches": mismatches,
     }
 

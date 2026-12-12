@@ -15,3 +15,10 @@ try(cast(nullif({{ col }}, '') as double))
 {% macro latest_by(key_cols) -%}
 row_number() over (partition by {{ key_cols }} order by dt desc)
 {%- endmacro %}
+
+{# Silver keeps every generator run; gold reads only the newest one, as a snapshot.
+   run_id is "<YYYYMMDD>-s<seed>", so max() is the latest reference date. Rows without run_id
+   (written before runs were tagged) are ignored. #}
+{% macro latest_run_filter(source_relation) -%}
+run_id = (select max(run_id) from {{ source_relation }})
+{%- endmacro %}

@@ -57,6 +57,10 @@ def _jsonl_records(text: str) -> Iterator[Any]:
 _READERS = {"csv": _csv_records, "json": _json_records, "jsonl": _jsonl_records}
 
 
+def _with_run_id(record: Any, run_id: str) -> Any:
+    return {**record, "run_id": run_id} if isinstance(record, dict) else record
+
+
 def _to_ndjson(objects: Iterable[Any]) -> tuple[bytes, int]:
     lines = [json.dumps(obj, separators=(",", ":"), ensure_ascii=False) for obj in objects]
     body = "".join(line + "\n" for line in lines)
@@ -80,8 +84,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         body, count, content_type = data, len(data.decode("utf-8-sig").splitlines()), TEXT
     else:
         text = data.decode("utf-8-sig")
-        known_table = keys.table_from_filename(keys.safe_filename(event["filename"])) is not None
+        safe_name = keys.safe_filename(event["filename"])
+        run_id = keys.run_id_from_filename(safe_name)
+        known_table = run_id is not None
         records = _csv_records(text, normalize=known_table) if fmt == "csv" else _READERS[fmt](text)
+        if run_id is not None:  # generator files: tag every record so gold models can read one run as a snapshot
+            records = (_with_run_id(r, run_id) for r in records)
         body, count = _to_ndjson(records)
         content_type = NDJSON
 

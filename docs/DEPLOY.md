@@ -261,14 +261,24 @@ One time, after the branch is merged and pushed:
 make report && make publish        # creates the gh-pages branch with index.html and data.json
 gh api -X POST repos/sbecker11/s3-file-intake/pages -f "source[branch]=gh-pages" -f "source[path]=/"
 # report: https://sbecker11.github.io/s3-file-intake/
-make install-schedule              # launchd job: Sundays 03:17, plus at login if the last success is 6+ days old
+make install-schedule              # launchd job: daily 03:17 heartbeat; full run when the last success is 6+ days old
 ```
 `make install-schedule` loads the job immediately; with no earlier success recorded, the first run starts right
 away (about 5 minutes). Watch it with `tail -f ~/Library/Logs/s3-file-intake/weekly.log`. `make weekly FORCE=1`
 runs it by hand; `make uninstall-schedule` removes it. A failed step publishes to the alerts SNS topic.
 
 The job needs AWS credentials that work without a prompt (an access-key profile, or an SSO session that is still
-valid); an expired SSO session fails at the first step and sends the alert.
+valid). If they fail, the SNS alert cannot be sent either, so the job also shows a macOS notification, and the
+stack's `WeeklyRunMissingAlarm` (a dead-man check on the daily `LastSuccessAgeDays` heartbeat) emails you after
+two days without a heartbeat or when the last success is more than 8 days old. That alarm also fires if mini1 is
+off or asleep for two days, and it is in ALARM from the deploy until the job's first heartbeat, so install the
+schedule right after deploying.
 
 Custom metrics (`S3FileIntake` namespace: `FilesByOutcome`, `RecordsWritten` by table, `FilesQuarantined` by
 reason) appear on the stack's dashboard after the next deploy and upload.
+
+### After the review fixes (December 2026)
+- Gold tables move from `athena-results/tables/…` to `s3://<bucket>/gold/<table>/` on the next `make dbt-build`.
+- Silver rows written before this deploy have no `run_id`, so gold reads only runs uploaded afterwards: run
+  `make generate` once after deploying, then `make dbt-build` and `make report`.
+- `WeeklyRunMissingAlarm` starts in ALARM until the first heartbeat; `make install-schedule` sends one at once.

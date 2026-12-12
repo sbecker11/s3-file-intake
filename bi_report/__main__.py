@@ -20,7 +20,7 @@ from bi_report import athena, quality, render
 
 QUERIES = {
     "encounters_by_month": """
-        select cast(month_start as varchar) as month_start, sum(encounters) as encounters, sum(patients) as patients
+        select cast(month_start as varchar) as month_start, sum(encounters) as encounters
         from encounters_monthly
         where month_start >= date_add('month', -24, current_date)
         group by month_start order by month_start""",

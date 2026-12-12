@@ -80,6 +80,13 @@ def table_from_filename(filename: str) -> str | None:
     return None
 
 
+def run_id_from_filename(filename: str) -> str | None:
+    """Generator run id from <table>__<run_id>__part<NNN>.<ext>, else None."""
+    if table_from_filename(filename) is None:
+        return None
+    return PurePosixPath(filename).stem.split("__")[1]
+
+
 def silver_key(file_id: str, filename: str, fmt: str, dt: str) -> str:
     """silver/<table>/dt=<YYYY-MM-DD>/<file_id>.jsonl (txt files: .txt); table _other if unknown."""
     table = table_from_filename(safe_filename(filename)) or OTHER_TABLE

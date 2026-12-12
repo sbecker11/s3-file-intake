@@ -399,8 +399,8 @@ Resources:
           Throttle:
             BurstLimit: 20
             RateLimit: 10
-          Quota:
-            Limit: 5000
+          Quota:  # a generator run plus verify polling uses several hundred requests
+            Limit: 50000
             Period: MONTH
 
   UploadUrlFunction:
@@ -646,6 +646,28 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertsTopic]
 
+  WeeklyRunMissingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        Dead-man check for the weekly analytics run on mini1 (scripts/weekly_run.sh, run daily by launchd). Alarms when
+        no heartbeat has arrived for 2 days (Mac off or asleep, launchd job not loaded, AWS credentials expired) or the
+        last successful run is more than 8 days old.
+      Namespace: S3FileIntake
+      MetricName: LastSuccessAgeDays
+      Dimensions:
+        - Name: Stage
+          Value: !Ref Stage
+      Statistic: Maximum
+      Period: 86400
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 8
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+
   # ---------------------------------------------------------------- dashboard
   IntakeDashboard:
     Type: AWS::CloudWatch::Dashboard
@@ -697,7 +719,7 @@ Resources:
               {"type": "alarm", "x": 0, "y": 26, "width": 24, "height": 3,
                "properties": {"title": "Alarms",
                  "alarms": ["${DeadLetterQueueAlarm.Arn}", "${IngestErrorsAlarm.Arn}", "${DispatchErrorsAlarm.Arn}",
-                            "${ExecutionsFailedAlarm.Arn}", "${QueueAgeAlarm.Arn}"]}}
+                            "${ExecutionsFailedAlarm.Arn}", "${QueueAgeAlarm.Arn}", "${WeeklyRunMissingAlarm.Arn}"]}}
             ]
           }
         - QueueName: !GetAtt IntakeQueue.QueueName
@@ -717,10 +739,12 @@ Resources:
     Properties:
       Name: !Sub "${AWS::StackName}-analytics"
       Description: s3-file-intake analytics; results expire after 7 days; 1 GiB scan limit per query.
+      # Not enforced, so dbt-athena can set external_location and write gold tables to gold/<table>/;
+      # with enforcement Athena would put CTAS data under athena-results/tables/, which expires after 7 days.
       RecursiveDeleteOption: true
       State: ENABLED
       WorkGroupConfiguration:
-        EnforceWorkGroupConfiguration: true
+        EnforceWorkGroupConfiguration: false
         PublishCloudWatchMetricsEnabled: true
         BytesScannedCutoffPerQuery: 1073741824
         EngineVersion:
@@ -778,6 +802,7 @@ Resources:
             - {Name: reaction2, Type: string}
             - {Name: description2, Type: string}
             - {Name: severity2, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverCareplansTable:
     Type: AWS::Glue::Table
@@ -817,6 +842,7 @@ Resources:
             - {Name: description, Type: string}
             - {Name: reasoncode, Type: string}
             - {Name: reasondescription, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverClaimsTable:
     Type: AWS::Glue::Table
@@ -878,6 +904,7 @@ Resources:
             - {Name: lastbilleddatep, Type: string}
             - {Name: healthcareclaimtypeid1, Type: string}
             - {Name: healthcareclaimtypeid2, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverClaimsTransactionsTable:
     Type: AWS::Glue::Table
@@ -941,6 +968,7 @@ Resources:
             - {Name: feescheduleid, Type: string}
             - {Name: providerid, Type: string}
             - {Name: supervisingproviderid, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverConditionsTable:
     Type: AWS::Glue::Table
@@ -978,6 +1006,7 @@ Resources:
             - {Name: system, Type: string}
             - {Name: code, Type: string}
             - {Name: description, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverDevicesTable:
     Type: AWS::Glue::Table
@@ -1015,6 +1044,7 @@ Resources:
             - {Name: code, Type: string}
             - {Name: description, Type: string}
             - {Name: udi, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverEncountersTable:
     Type: AWS::Glue::Table
@@ -1060,6 +1090,7 @@ Resources:
             - {Name: payer_coverage, Type: string}
             - {Name: reasoncode, Type: string}
             - {Name: reasondescription, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverFhirBundlesTable:
     Type: AWS::Glue::Table
@@ -1093,6 +1124,7 @@ Resources:
             - {Name: fullurl, Type: string}
             - {Name: resource, Type: string}
             - {Name: request, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverImagingStudiesTable:
     Type: AWS::Glue::Table
@@ -1136,6 +1168,7 @@ Resources:
             - {Name: sop_code, Type: string}
             - {Name: sop_description, Type: string}
             - {Name: procedure_code, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverImmunizationsTable:
     Type: AWS::Glue::Table
@@ -1172,6 +1205,7 @@ Resources:
             - {Name: code, Type: string}
             - {Name: description, Type: string}
             - {Name: base_cost, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverMedicationsTable:
     Type: AWS::Glue::Table
@@ -1215,6 +1249,7 @@ Resources:
             - {Name: totalcost, Type: string}
             - {Name: reasoncode, Type: string}
             - {Name: reasondescription, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverObservationsTable:
     Type: AWS::Glue::Table
@@ -1254,6 +1289,7 @@ Resources:
             - {Name: value, Type: string}
             - {Name: units, Type: string}
             - {Name: type, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverOrganizationsTable:
     Type: AWS::Glue::Table
@@ -1295,6 +1331,7 @@ Resources:
             - {Name: phone, Type: string}
             - {Name: revenue, Type: string}
             - {Name: utilization, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverPatientsTable:
     Type: AWS::Glue::Table
@@ -1353,6 +1390,7 @@ Resources:
             - {Name: healthcare_expenses, Type: string}
             - {Name: healthcare_coverage, Type: string}
             - {Name: income, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverPayerTransitionsTable:
     Type: AWS::Glue::Table
@@ -1391,6 +1429,7 @@ Resources:
             - {Name: secondary_payer, Type: string}
             - {Name: plan_ownership, Type: string}
             - {Name: owner_name, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverPayersTable:
     Type: AWS::Glue::Table
@@ -1443,6 +1482,7 @@ Resources:
             - {Name: unique_customers, Type: string}
             - {Name: qols_avg, Type: string}
             - {Name: member_months, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverProceduresTable:
     Type: AWS::Glue::Table
@@ -1483,6 +1523,7 @@ Resources:
             - {Name: base_cost, Type: string}
             - {Name: reasoncode, Type: string}
             - {Name: reasondescription, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverProvidersTable:
     Type: AWS::Glue::Table
@@ -1526,6 +1567,7 @@ Resources:
             - {Name: lon, Type: string}
             - {Name: encounters, Type: string}
             - {Name: procedures, Type: string}
+            - {Name: run_id, Type: string}
 
   SilverSuppliesTable:
     Type: AWS::Glue::Table
@@ -1562,6 +1604,7 @@ Resources:
             - {Name: code, Type: string}
             - {Name: description, Type: string}
             - {Name: quantity, Type: string}
+            - {Name: run_id, Type: string}
 
   # END GENERATED GLUE TABLES
 

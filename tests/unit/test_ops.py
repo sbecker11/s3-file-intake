@@ -91,7 +91,25 @@ def test_weekly_run_skips_after_recent_success(tmp_path):
     (state / "last_success").write_text(str(int(time.time()) - 2 * 86400))
     env = {**os.environ, "XDG_STATE_HOME": str(tmp_path / "state"), "PATH": "/usr/bin:/bin"}
     r = _run(["bash", str(ROOT / "scripts" / "weekly_run.sh")], tmp_path, env)
-    assert "skipping" in r.stdout
+    assert "skipping" in r.stdout and "2 day(s)" in r.stdout
+
+
+def test_weekly_run_sends_heartbeat_when_skipping(tmp_path):
+    """A fake aws CLI records the put-metric-data call the dead-man alarm depends on."""
+    state = tmp_path / "state" / "s3-file-intake"
+    state.mkdir(parents=True)
+    (state / "last_success").write_text(str(int(time.time()) - 3 * 86400))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "aws_calls"
+    fake = bin_dir / "aws"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "XDG_STATE_HOME": str(tmp_path / "state"), "PATH": f"{bin_dir}:/usr/bin:/bin", "STAGE": "dev"}
+    _run(["bash", str(ROOT / "scripts" / "weekly_run.sh")], tmp_path, env)
+    line = calls.read_text()
+    assert "put-metric-data" in line and "--metric-name LastSuccessAgeDays" in line
+    assert "--value 3" in line and "Stage=dev" in line
 
 
 def test_launchd_plist():
@@ -99,7 +117,7 @@ def test_launchd_plist():
     assert data["Label"] == "com.spexture.s3-file-intake.weekly" == PLIST.stem
     assert data["ProgramArguments"][:2] == ["/bin/zsh", "-lc"]
     assert "__REPO__/scripts/weekly_run.sh" in data["ProgramArguments"][2]
-    assert data["StartCalendarInterval"] == {"Weekday": 0, "Hour": 3, "Minute": 17}
+    assert data["StartCalendarInterval"] == {"Hour": 3, "Minute": 17}  # daily: heartbeat + 6-day guard
     assert data["RunAtLoad"] is True
     assert data["StandardOutPath"].startswith("__HOME__/Library/Logs/s3-file-intake/")
 

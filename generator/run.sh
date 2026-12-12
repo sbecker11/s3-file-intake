@@ -58,6 +58,9 @@ OUTPUTS="$(aws cloudformation describe-stacks --stack-name "$STACK" --region "$R
   --query 'Stacks[0].Outputs' --output json)"
 output() { jq -r --arg k "$1" '.[] | select(.OutputKey == $k) | .OutputValue' <<<"$OUTPUTS"; }
 API_URL="$(output ApiUrl)"
+MAX_BYTES="$(aws cloudformation describe-stacks --stack-name "$STACK" --region "$REGION" \
+  --query "Stacks[0].Parameters[?ParameterKey=='MaxFileBytes'].ParameterValue" --output text)"
+[[ "$MAX_BYTES" =~ ^[0-9]+$ ]] || MAX_BYTES=10485760
 INTAKE_API_KEY="$(aws apigateway get-api-key --api-key "$(output ApiKeyId)" --include-value \
   --region "$REGION" --query value --output text)"
 export INTAKE_API_KEY
@@ -65,7 +68,7 @@ export INTAKE_API_KEY
 cd "$REPO"
 status=0
 "$PYTHON" -m generator.upload --out-dir "$OUT" --api-url "$API_URL" --run-id "$RUN_ID" \
-  --fault-rate "$FAULT_RATE" --seed "$SEED" --manifest "$RUNS/$RUN_ID/manifest.json" || status=$?
+  --fault-rate "$FAULT_RATE" --seed "$SEED" --max-bytes "$MAX_BYTES" --manifest "$RUNS/$RUN_ID/manifest.json" || status=$?
 
 if [[ "$status" == 0 && "${VERIFY:-1}" == 1 ]]; then
   echo "Verifying pipeline outcomes (up to 10 minutes)"

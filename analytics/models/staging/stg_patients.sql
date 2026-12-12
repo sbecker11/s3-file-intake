@@ -1,7 +1,8 @@
 with ranked as (
     select *, {{ latest_by('id') }} as rn
     from {{ source('silver', 'patients') }}
-    where id is not null and id <> ''
+    where {{ latest_run_filter(source('silver', 'patients')) }}
+      and id is not null and id <> ''
 )
 select
     id as patient_id,
@@ -12,6 +13,7 @@ select
     county,
     {{ parse_num('healthcare_expenses') }} as healthcare_expenses,
     {{ parse_num('healthcare_coverage') }} as healthcare_coverage,
+    run_id,
     dt as loaded_dt
 from ranked
 where rn = 1
