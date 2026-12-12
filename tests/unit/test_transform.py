@@ -154,7 +154,9 @@ def test_generator_csv_goes_to_its_table_with_snake_case_columns(resources, lamb
     result = app.handler(state, lambda_context)
     assert result == {"output_key": f"silver/claims_transactions/dt={DT}/{FILE_ID}.jsonl", "records": 1}
     rows = [json.loads(line) for line in _lines(resources, result["output_key"])]
-    assert rows == [{"id": "1", "claim_id": "c1", "patientid": "p1", "place_of_service": "21"}]
+    assert rows == [
+        {"id": "1", "claim_id": "c1", "patientid": "p1", "place_of_service": "21", "run_id": "20261211-s42"}
+    ]
 
 
 def test_generator_fhir_array_goes_to_fhir_bundles(resources, lambda_context):
@@ -163,7 +165,19 @@ def test_generator_fhir_array_goes_to_fhir_bundles(resources, lambda_context):
     result = app.handler(_state(resources, name, body, "json"), lambda_context)
     assert result["output_key"] == f"silver/fhir_bundles/dt={DT}/{FILE_ID}.jsonl"
     # JSON keys are not renamed; only CSV headers of known tables are
-    assert json.loads(_lines(resources, result["output_key"])[0])["resource"]["Name"] == "x"
+    row = json.loads(_lines(resources, result["output_key"])[0])
+    assert row["resource"]["Name"] == "x" and row["run_id"] == "20261211-s42"
+
+
+def test_non_generator_files_get_no_run_id(resources, lambda_context):
+    result = app.handler(_state(resources, "people.csv", "Name\nAda\n", "csv"), lambda_context)
+    assert json.loads(_lines(resources, result["output_key"])[0]) == {"Name": "Ada"}
+
+
+def test_run_id_from_filename():
+    assert keys.run_id_from_filename("patients__20261218-s42__part003.csv") == "20261218-s42"
+    assert keys.run_id_from_filename("patients__20261218-s42__part003-fault.csv") == "20261218-s42"
+    assert keys.run_id_from_filename("people.csv") is None
 
 
 def test_today_is_utc_date():

@@ -1,7 +1,8 @@
 # Round two: Synthea healthcare-claims analytics
 
-Status: **in progress** — all six steps built on branch `round2-generator`; remaining: deploy, enable GitHub Pages and install the
-weekly launchd job on mini1 (see `docs/DEPLOY.md`), then the Level 5 independent review. Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
+Status: **in progress** — all six steps built on branch `round2-generator`, and the Level 5 independent review's 7 findings fixed
+(run snapshots in gold, gold location, weekly-run dead-man alarm, FAILED metric, report totals, fault size, API
+quota); remaining: deploy, enable GitHub Pages and install the launchd job on mini1 (see `docs/DEPLOY.md`). Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
 deployed and pass `make smoke` before round two starts.
 
 ## Decisions

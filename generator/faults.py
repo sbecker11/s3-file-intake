@@ -35,9 +35,9 @@ def _apply(fault: str, piece: Piece, max_bytes: int) -> bytes:
         return data.split(b"\n", 1)[0] + b"\n"
     if fault == "break_json":
         return data[: max(1, len(data) // 2)]
-    if fault == "invalid_utf8":
-        mid = len(data) // 2
-        return data[:mid] + b"\xff\xfe\xfd" + data[mid:]
+    if fault == "invalid_utf8":  # overwrite rather than insert, so the size (and the upload limit check) is unchanged
+        mid = max(0, len(data) // 2 - 1)
+        return data[:mid] + b"\xff\xfe\xfd" + data[mid + 3 :]
     if fault == "oversize":
         return data + b" " * (max_bytes + 1 - len(data))
     raise ValueError(fault)

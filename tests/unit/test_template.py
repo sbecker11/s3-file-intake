@@ -212,7 +212,8 @@ def test_glue_database_name_is_athena_friendly(resources):
 def test_athena_workgroup_has_cost_guard_and_results_location(resources, template):
     props = resources["AthenaWorkGroup"]["Properties"]
     cfg = props["WorkGroupConfiguration"]
-    assert cfg["EnforceWorkGroupConfiguration"] is True
+    # not enforced: dbt-athena must be able to write gold tables to gold/ (enforced -> athena-results/tables/)
+    assert cfg["EnforceWorkGroupConfiguration"] is False
     assert 10 * 1024**2 <= cfg["BytesScannedCutoffPerQuery"] <= 10 * 1024**3
     assert cfg["ResultConfiguration"]["OutputLocation"] == {"Sub": "s3://${IntakeBucket}/athena-results/"}
     assert cfg["ResultConfiguration"]["EncryptionConfiguration"]["EncryptionOption"] == "SSE_S3"
@@ -224,3 +225,17 @@ def test_dashboard_has_custom_metric_widgets(resources):
     body = resources["IntakeDashboard"]["Properties"]["DashboardBody"]["Sub"][0]
     for name in ("FilesByOutcome", "RecordsWritten", "FilesQuarantined"):
         assert f'MetricName=\\"{name}\\"' in body
+
+
+def test_gold_prefix_never_expires(resources):
+    rules = resources["IntakeBucket"]["Properties"]["LifecycleConfiguration"]["Rules"]
+    assert not any((r.get("Prefix") or "").startswith("gold") for r in rules)
+    assert all(r.get("Prefix") != "" for r in rules if "ExpirationInDays" in r)
+
+
+def test_weekly_run_dead_man_alarm(resources):
+    props = resources["WeeklyRunMissingAlarm"]["Properties"]
+    assert props["Namespace"] == "S3FileIntake" and props["MetricName"] == "LastSuccessAgeDays"
+    assert props["TreatMissingData"] == "breaching"
+    assert props["Period"] * props["EvaluationPeriods"] <= 7 * 86400  # CloudWatch evaluation-range limit
+    assert props["AlarmActions"] == [{"Ref": "AlertsTopic"}]

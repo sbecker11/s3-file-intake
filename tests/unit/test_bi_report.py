@@ -47,9 +47,9 @@ class FakeAthena:
 
 RESULTS = {
     "encounters_monthly": [
-        {"month_start": "2026-10-01", "encounters": "40", "patients": "30"},
-        {"month_start": "2026-11-01", "encounters": "55", "patients": "41"},
-        {"month_start": "2026-12-01", "encounters": "12", "patients": "11"},
+        {"month_start": "2026-10-01", "encounters": "40"},
+        {"month_start": "2026-11-01", "encounters": "55"},
+        {"month_start": "2026-12-01", "encounters": "12"},
     ],
     "claims_by_payer_month": [
         {"payer_name": "Medicare", "encounters": "50", "total_claim_cost": "120000", "payer_coverage": "90000"},
@@ -158,6 +158,8 @@ def test_build_and_render(resources):
     assert "Viral sinusitis" in page and "NO_INSURANCE &lt;x&gt;" in page and "<x>" not in page
     assert "40.0%" in page and "107" in page  # success rate tile; encounter total
     assert page.count("<svg") == 5 and page.count("Table view") == 5
+    assert "encounters, last 24 months" in page
+    assert "sum(patients)" not in cli.QUERIES["encounters_by_month"]  # distinct patients cannot be summed
     json.dumps(data)
 
 

@@ -1,5 +1,5 @@
 {
-  "_comment": "Silver table columns (all string). CSV columns are Transform's snake_case form of the Synthea headers; seeded from the Synthea CSV data dictionary and checked against real data with scripts/check_silver_schema.py. Regenerate template.yaml with scripts/gen_glue_tables.py after editing.",
+  "_comment": "Silver table columns (all string). CSV columns are Transform's snake_case form of the Synthea headers; seeded from the Synthea CSV data dictionary and checked against real data with scripts/check_silver_schema.py. Regenerate template.yaml with scripts/gen_glue_tables.py after editing. Every table ends with run_id, which Transform adds from the generator filename.",
   "tables": {
     "allergies": [
       "start",
@@ -16,7 +16,8 @@
       "severity1",
       "reaction2",
       "description2",
-      "severity2"
+      "severity2",
+      "run_id"
     ],
     "careplans": [
       "id",
@@ -27,7 +28,8 @@
       "code",
       "description",
       "reasoncode",
-      "reasondescription"
+      "reasondescription",
+      "run_id"
     ],
     "claims": [
       "id",
@@ -60,7 +62,8 @@
       "lastbilleddate2",
       "lastbilleddatep",
       "healthcareclaimtypeid1",
-      "healthcareclaimtypeid2"
+      "healthcareclaimtypeid2",
+      "run_id"
     ],
     "claims_transactions": [
       "id",
@@ -95,7 +98,8 @@
       "patientinsuranceid",
       "feescheduleid",
       "providerid",
-      "supervisingproviderid"
+      "supervisingproviderid",
+      "run_id"
     ],
     "conditions": [
       "start",
@@ -104,7 +108,8 @@
       "encounter",
       "system",
       "code",
-      "description"
+      "description",
+      "run_id"
     ],
     "devices": [
       "start",
@@ -113,7 +118,8 @@
       "encounter",
       "code",
       "description",
-      "udi"
+      "udi",
+      "run_id"
     ],
     "encounters": [
       "id",
@@ -130,7 +136,8 @@
       "total_claim_cost",
       "payer_coverage",
       "reasoncode",
-      "reasondescription"
+      "reasondescription",
+      "run_id"
     ],
     "imaging_studies": [
       "id",
@@ -145,7 +152,8 @@
       "instance_uid",
       "sop_code",
       "sop_description",
-      "procedure_code"
+      "procedure_code",
+      "run_id"
     ],
     "immunizations": [
       "date",
@@ -153,7 +161,8 @@
       "encounter",
       "code",
       "description",
-      "base_cost"
+      "base_cost",
+      "run_id"
     ],
     "medications": [
       "start",
@@ -168,7 +177,8 @@
       "dispenses",
       "totalcost",
       "reasoncode",
-      "reasondescription"
+      "reasondescription",
+      "run_id"
     ],
     "observations": [
       "date",
@@ -179,7 +189,8 @@
       "description",
       "value",
       "units",
-      "type"
+      "type",
+      "run_id"
     ],
     "organizations": [
       "id",
@@ -192,7 +203,8 @@
       "lon",
       "phone",
       "revenue",
-      "utilization"
+      "utilization",
+      "run_id"
     ],
     "patients": [
       "id",
@@ -222,7 +234,8 @@
       "lon",
       "healthcare_expenses",
       "healthcare_coverage",
-      "income"
+      "income",
+      "run_id"
     ],
     "payer_transitions": [
       "patient",
@@ -232,7 +245,8 @@
       "payer",
       "secondary_payer",
       "plan_ownership",
-      "owner_name"
+      "owner_name",
+      "run_id"
     ],
     "payers": [
       "id",
@@ -256,7 +270,8 @@
       "uncovered_immunizations",
       "unique_customers",
       "qols_avg",
-      "member_months"
+      "member_months",
+      "run_id"
     ],
     "procedures": [
       "start",
@@ -268,7 +283,8 @@
       "description",
       "base_cost",
       "reasoncode",
-      "reasondescription"
+      "reasondescription",
+      "run_id"
     ],
     "providers": [
       "id",
@@ -283,7 +299,8 @@
       "lat",
       "lon",
       "encounters",
-      "procedures"
+      "procedures",
+      "run_id"
     ],
     "supplies": [
       "date",
@@ -291,12 +308,14 @@
       "encounter",
       "code",
       "description",
-      "quantity"
+      "quantity",
+      "run_id"
     ],
     "fhir_bundles": [
       "fullurl",
       "resource",
-      "request"
+      "request",
+      "run_id"
     ]
   }
 }

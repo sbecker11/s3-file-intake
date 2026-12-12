@@ -28,7 +28,7 @@ build: ## sam build
 	sam build --region $(REGION)
 
 deploy: build ## sam deploy; set ALERT_EMAIL to (re)set the alert address (first time: `sam deploy --guided`)
-	sam deploy --stack-name $(STACK) --region $(REGION) \
+	sam deploy --stack-name $(STACK) --region $(REGION) --no-fail-on-empty-changeset \
 	  $(if $(ALERT_EMAIL),--parameter-overrides AlertEmail=$(ALERT_EMAIL))
 
 smoke: ## Deployed smoke test against $(STACK)
@@ -69,7 +69,7 @@ weekly: ## Full weekly run now: generate, dbt-build, report, publish (FORCE=1 to
 LAUNCHD_LABEL = com.spexture.s3-file-intake.weekly
 LAUNCHD_PLIST = $(HOME)/Library/LaunchAgents/$(LAUNCHD_LABEL).plist
 
-install-schedule: ## mini1: install the weekly launchd job (Sundays 03:17, catches up after sleep)
+install-schedule: ## mini1: install the launchd job (daily 03:17 heartbeat; full run when last success is 6+ days old)
 	mkdir -p $(HOME)/Library/LaunchAgents $(HOME)/Library/Logs/s3-file-intake
 	sed -e "s|__REPO__|$(CURDIR)|g" -e "s|__HOME__|$(HOME)|g" ops/launchd/$(LAUNCHD_LABEL).plist > $(LAUNCHD_PLIST)
 	plutil -lint $(LAUNCHD_PLIST)

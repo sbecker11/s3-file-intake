@@ -135,6 +135,9 @@ def test_each_fault_breaks_the_file_as_classify_would_see_it():
         json.loads(faults._apply("break_json", json_p, MAX))
     with pytest.raises(UnicodeDecodeError):
         faults._apply("invalid_utf8", csv_p, MAX).decode("utf-8")
+    assert len(faults._apply("invalid_utf8", csv_p, MAX)) == len(csv_p.data)
+    full = chunking.Piece("t__r__part001.csv", "t", "t.csv", b"A\n" + b"x" * (MAX - 3) + b"\n")
+    assert len(full.data) == MAX and len(faults._apply("invalid_utf8", full, MAX)) == MAX
     assert len(faults._apply("oversize", csv_p, MAX)) == MAX + 1
     with pytest.raises(ValueError):
         faults._apply("nope", csv_p, MAX)

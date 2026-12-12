@@ -56,13 +56,27 @@ def test_quarantine_emits_reason_and_outcome(resources, lambda_context, capsys):
     assert {(m.get("Reason"), m.get("Outcome")) for m in lines} == {("invalid_csv", None), (None, "QUARANTINED")}
 
 
-def test_failure_emits_outcome_only_when_marked(resources, sfn_status_event, lambda_context, capsys):
+def test_failure_emits_failed_outcome_once_per_failed_execution(resources, sfn_status_event, lambda_context, capsys):
     from tests.unit.test_failure import _input, _seed
 
     from failure import app
 
-    fid = _seed(resources)
+    fid = _seed(resources)  # not yet terminal: the function marks it FAILED
     app.handler(sfn_status_event("FAILED", _input(fid), error="E", cause="c"), lambda_context)
     assert [m["Outcome"] for m in _emf(capsys)] == ["FAILED"]
-    app.handler(sfn_status_event("FAILED", _input(fid), error="E", cause="c"), lambda_context)  # already terminal
-    assert _emf(capsys) == []
+    # already FAILED (the usual case: MarkFailed ran inside the state machine) still counts the failure
+    app.handler(sfn_status_event("FAILED", _input(fid), error="E", cause="c"), lambda_context)
+    assert [m["Outcome"] for m in _emf(capsys)] == ["FAILED"]
+
+
+def test_failure_does_not_count_processed_or_quarantined(resources, sfn_status_event, lambda_context, capsys):
+    from tests.unit.test_failure import _input, _seed
+
+    from common import records
+    from failure import app
+
+    for status in (records.PROCESSED, records.QUARANTINED):
+        fid = _seed(resources)
+        records.set_status(fid, status)
+        app.handler(sfn_status_event("FAILED", _input(fid), error="E", cause="c"), lambda_context)
+        assert _emf(capsys) == []

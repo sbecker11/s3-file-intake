@@ -37,6 +37,10 @@ def _mark_failed(file_id: str, error: str, cause: str) -> dict[str, Any] | None:
         return None
     if item.get("status") in records.TERMINAL:
         logger.info("already_terminal", extra={"file_id": file_id, "status": item.get("status")})
+        if item.get("status") == records.FAILED:
+            # the state machine's MarkFailed state wrote FAILED before the execution failed: count it here,
+            # once per failed-execution event, because nothing else emits a metric on that path
+            metrics.emit("FilesByOutcome", 1, Outcome="FAILED")
         return item
     try:
         updated = records.set_status(

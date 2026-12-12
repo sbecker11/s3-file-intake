@@ -11,10 +11,10 @@
     <string>-lc</string>
     <string>exec "__REPO__/scripts/weekly_run.sh"</string>
   </array>
+  <!-- Daily: scripts/weekly_run.sh does the full run only when the last success is 6+ days old, and sends the
+       daily heartbeat for the WeeklyRunMissingAlarm dead-man check. -->
   <key>StartCalendarInterval</key>
   <dict>
-    <key>Weekday</key>
-    <integer>0</integer>
     <key>Hour</key>
     <integer>3</integer>
     <key>Minute</key>

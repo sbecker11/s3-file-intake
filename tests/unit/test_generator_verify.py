@@ -86,3 +86,11 @@ def test_main(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(verify.requests, "Session", lambda: bad)
     assert verify.main(args) == 1
     assert '"mismatches"' in capsys.readouterr().out
+
+
+def test_non_200_responses_are_counted_and_fatal_ones_stop_polling():
+    s = Session({"a": [Resp(500), {"status": "PROCESSED"}], "b": [Resp(429)]})
+    r = verify.verify(_manifest(), "https://api", "k", session=s, clock=_clock(), sleep=lambda _: None)
+    assert r["http_errors"] == {"500": 1, "429": 1}
+    assert {m["file_id"]: m["actual"] for m in r["mismatches"]} == {"a": "HTTP 429", "b": "HTTP 429"}
+    assert s.gets == 2  # stopped at the 429 instead of polling until the timeout

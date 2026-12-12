@@ -64,7 +64,7 @@ def render(data: dict[str, Any]) -> str:
             _tile(f"{totals['QUARANTINED']:,}", "files quarantined"),
             _tile(f"{totals['FAILED']:,}", "files failed"),
             _tile("—" if rate is None else f"{rate:.1%}", "processed share of finished files"),
-            _tile(f"{sum(_num(r['encounters']) for r in monthly):,.0f}", "encounters (gold)"),
+            _tile(f"{sum(_num(r['encounters']) for r in monthly):,.0f}", "encounters, last 24 months"),
         ]
     )
     reasons = list(q["reasons"].items())
@@ -76,7 +76,7 @@ def render(data: dict[str, Any]) -> str:
                 [_num(r["encounters"]) for r in monthly],
                 "Encounters per month",
             ),
-            _table(monthly, ["month_start", "encounters", "patients"]),
+            _table(monthly, ["month_start", "encounters"]),
         ),
         (
             "Claim cost by payer",
