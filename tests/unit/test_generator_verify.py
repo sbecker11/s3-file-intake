@@ -88,9 +88,34 @@ def test_main(tmp_path, monkeypatch, capsys):
     assert '"mismatches"' in capsys.readouterr().out
 
 
-def test_non_200_responses_are_counted_and_fatal_ones_stop_polling():
-    s = Session({"a": [Resp(500), {"status": "PROCESSED"}], "b": [Resp(429)]})
-    r = verify.verify(_manifest(), "https://api", "k", session=s, clock=_clock(), sleep=lambda _: None)
-    assert r["http_errors"] == {"500": 1, "429": 1}
-    assert {m["file_id"]: m["actual"] for m in r["mismatches"]} == {"a": "HTTP 429", "b": "HTTP 429"}
-    assert s.gets == 2  # stopped at the 429 instead of polling until the timeout
+def test_throttling_backs_off_and_retries():
+    slept = []
+    s = Session(
+        {
+            "a": [Resp(429), Resp(429), {"status": "PROCESSED"}],
+            "b": [Resp(500), {"status": "QUARANTINED", "reason": "invalid_json"}],
+        }
+    )
+    r = verify.verify(_manifest(), "https://api", "k", session=s, clock=_clock(0.001), sleep=slept.append, pace=0)
+    assert r["mismatches"] == [] and r["http_errors"] == {"429": 2, "500": 1}
+    assert 2 in slept and 4 in slept  # exponential backoff after consecutive 429s
+
+
+def test_persistent_429_is_reported_as_quota():
+    s = Session({"a": [Resp(429)], "b": [Resp(429)]})
+    r = verify.verify(_manifest(), "https://api", "k", session=s, clock=_clock(0.001), sleep=lambda _: None, pace=0)
+    assert {m["actual"] for m in r["mismatches"]} == {"HTTP 429 (quota?)"}
+    assert r["http_errors"]["429"] == verify.MAX_THROTTLED_RETRIES + 1
+
+
+def test_bad_key_stops_at_once():
+    s = Session({"a": [Resp(403)], "b": [Resp(403)]})
+    r = verify.verify(_manifest(), "https://api", "k", session=s, clock=_clock(), sleep=lambda _: None, pace=0)
+    assert {m["actual"] for m in r["mismatches"]} == {"HTTP 403"} and s.gets == 1
+
+
+def test_requests_are_paced():
+    slept = []
+    s = Session({"a": [{"status": "PROCESSED"}], "b": [{"status": "QUARANTINED", "reason": "invalid_json"}]})
+    verify.verify(_manifest(), "https://api", "k", session=s, clock=_clock(), sleep=slept.append)
+    assert slept.count(verify.PACE) == 2

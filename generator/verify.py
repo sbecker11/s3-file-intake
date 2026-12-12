@@ -19,7 +19,10 @@ from pathlib import Path
 import requests
 
 TERMINAL = {"PROCESSED", "QUARANTINED", "FAILED"}
-FATAL_STATUSES = {401, 403, 429}  # bad key, quota or throttling: polling on would only hide the cause
+FATAL_STATUSES = {401, 403}  # bad or missing API key: polling on would only hide the cause
+THROTTLED = 429  # API Gateway rate limit (10/s, burst 20) or monthly quota
+PACE = 0.15  # seconds between requests: stays under the 10 requests/second rate limit
+MAX_THROTTLED_RETRIES = 6  # consecutive 429s, with backoff 2, 4, ... 64 s, before treating it as the quota
 
 
 def actual(record: dict) -> str:
@@ -36,6 +39,7 @@ def verify(
     interval: float = 10,
     clock=time.monotonic,
     sleep=time.sleep,
+    pace: float = PACE,
 ) -> dict:
     session = session or requests.Session()
     base = api_url.rstrip("/")
@@ -44,10 +48,13 @@ def verify(
     http_errors: dict[str, int] = {}
     fatal: str | None = None
     deadline = clock() + timeout
+    throttled_in_a_row = 0
     while fatal is None:
         for fid in list(pending):
+            sleep(pace)
             resp = session.get(f"{base}/files/{fid}", headers={"x-api-key": api_key}, timeout=30)
             if resp.status_code == 200:
+                throttled_in_a_row = 0
                 rec = resp.json()
                 if rec.get("status") in TERMINAL:
                     seen[fid] = actual(rec)
@@ -58,6 +65,12 @@ def verify(
             if resp.status_code in FATAL_STATUSES:
                 fatal = f"HTTP {code}"
                 break
+            if resp.status_code == THROTTLED:
+                throttled_in_a_row += 1
+                if throttled_in_a_row > MAX_THROTTLED_RETRIES:  # still refused after ~2 minutes: quota, not rate
+                    fatal = "HTTP 429 (quota?)"
+                    break
+                sleep(2**throttled_in_a_row)  # back off; this file is retried on the next pass
         if fatal or not pending or clock() >= deadline:
             break
         sleep(interval)
