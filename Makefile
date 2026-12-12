@@ -1,7 +1,7 @@
 # s3-file-intake developer commands. Run `make help` for a list.
 STACK ?= s3-file-intake-dev
 REGION ?= us-west-2
-PYTHON ?= python
+PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
 .DEFAULT_GOAL := help
 .PHONY: help install lint test validate build deploy smoke generate verify dbt-build report publish weekly install-schedule uninstall-schedule logs destroy
