@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from common import aws, config, keys
+from common import aws, config, keys, metrics
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -94,4 +94,6 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         Metadata={"source-key": quote(source_key, safe="/"), "source-version": version_id, "file-id": file_id},
     )
     logger.info("transformed", extra={"file_id": file_id, "output_key": output_key, "records": count})
+    metrics.emit("RecordsWritten", count, Table=output_key.split("/")[1])
+    metrics.emit("FilesByOutcome", 1, Outcome="PROCESSED")
     return {"output_key": output_key, "records": count}

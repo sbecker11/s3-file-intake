@@ -1,7 +1,7 @@
 # Round two: Synthea healthcare-claims analytics
 
-Status: **in progress** — steps 1–5 built on branch `round2-generator` (silver, Glue/Athena, generator, dbt gold, BI report); next:
-GitHub Pages publishing, weekly launchd job, EMF metrics (step 6). Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
+Status: **in progress** — all six steps built on branch `round2-generator`; remaining: deploy, enable GitHub Pages and install the
+weekly launchd job on mini1 (see `docs/DEPLOY.md`), then the Level 5 independent review. Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
 deployed and pass `make smoke` before round two starts.
 
 ## Decisions
@@ -46,7 +46,10 @@ deployed and pass `make smoke` before round two starts.
    HTML report with charts; published to GitHub Pages. **Built** as `bi_report/` (`make report` → `site/`); the
    name avoids clashing with the `report` Lambda package. Pages publishing comes with step 6.
 6. **Monitoring** — CloudWatch embedded-metric-format custom metrics (files by status, records per table) added
-   to `IntakeDashboard`.
+   to `IntakeDashboard`. **Built**: `FilesByOutcome` (PROCESSED/QUARANTINED/FAILED, emitted by Transform,
+   Quarantine and Failure because the state machine writes terminal statuses directly), `RecordsWritten` by table,
+   `FilesQuarantined` by reason. Publishing (`scripts/publish_report.sh`) and the weekly job
+   (`scripts/weekly_run.sh`, `ops/launchd/`) are built too.
 
 ## Testing requirements (extends CONTRACT.md levels)
 - Level 1: lint, `cfn-lint`, `sam validate --lint`, template tests for the new Glue/Athena resources and prefixes.

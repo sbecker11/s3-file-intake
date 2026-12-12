@@ -4,10 +4,10 @@ REGION ?= us-west-2
 PYTHON ?= python
 
 .DEFAULT_GOAL := help
-.PHONY: help install lint test validate build deploy smoke generate verify dbt-build report logs destroy
+.PHONY: help install lint test validate build deploy smoke generate verify dbt-build report publish weekly install-schedule uninstall-schedule logs destroy
 
 help: ## List targets
-	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
 
 install: ## Install development dependencies
 	$(PYTHON) -m pip install -r requirements-dev.txt -r analytics/requirements.txt
@@ -15,6 +15,7 @@ install: ## Install development dependencies
 lint: ## Ruff and cfn-lint
 	ruff check src tests generator scripts bi_report
 	ruff format --check src tests generator scripts bi_report
+	@if command -v shellcheck >/dev/null; then shellcheck scripts/*.sh generator/run.sh; else echo "shellcheck not installed; skipped"; fi
 	cfn-lint template.yaml
 
 test: ## Unit tests with the 85% branch-coverage gate
@@ -58,6 +59,27 @@ dbt-build: ## dbt build (gold models + tests) and source freshness against Athen
 
 report: ## Static BI report from gold + DynamoDB into site/
 	$(PYTHON) -m bi_report --stack $(STACK) --region $(REGION) --out site
+
+publish: ## Publish site/ to the gh-pages branch (GitHub Pages)
+	bash scripts/publish_report.sh
+
+weekly: ## Full weekly run now: generate, dbt-build, report, publish (FORCE=1 to ignore the 6-day guard)
+	STACK=$(STACK) AWS_REGION=$(REGION) bash scripts/weekly_run.sh
+
+LAUNCHD_LABEL = com.spexture.s3-file-intake.weekly
+LAUNCHD_PLIST = $(HOME)/Library/LaunchAgents/$(LAUNCHD_LABEL).plist
+
+install-schedule: ## mini1: install the weekly launchd job (Sundays 03:17, catches up after sleep)
+	mkdir -p $(HOME)/Library/LaunchAgents $(HOME)/Library/Logs/s3-file-intake
+	sed -e "s|__REPO__|$(CURDIR)|g" -e "s|__HOME__|$(HOME)|g" ops/launchd/$(LAUNCHD_LABEL).plist > $(LAUNCHD_PLIST)
+	plutil -lint $(LAUNCHD_PLIST)
+	-launchctl bootout gui/$$(id -u)/$(LAUNCHD_LABEL) 2>/dev/null
+	launchctl bootstrap gui/$$(id -u) $(LAUNCHD_PLIST)
+	@echo "Installed $(LAUNCHD_LABEL); log: ~/Library/Logs/s3-file-intake/weekly.log"
+
+uninstall-schedule: ## mini1: remove the weekly launchd job
+	-launchctl bootout gui/$$(id -u)/$(LAUNCHD_LABEL)
+	rm -f $(LAUNCHD_PLIST)
 
 logs: ## Tail logs for every function in $(STACK)
 	sam logs --stack-name $(STACK) --region $(REGION) --tail

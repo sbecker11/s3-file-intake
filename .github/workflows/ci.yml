@@ -41,6 +41,9 @@ jobs:
           ruff check src tests generator scripts bi_report
           ruff format --check src tests generator scripts bi_report
 
+      - name: shellcheck
+        run: shellcheck scripts/*.sh generator/run.sh
+
       - name: cfn-lint
         run: cfn-lint template.yaml
 

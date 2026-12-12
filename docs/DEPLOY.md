@@ -253,3 +253,22 @@ make report                  # site/index.html and site/data.json; open site/ind
 ```
 `dbt build` must pass with no errors (warnings on `accepted_values` are allowed). If a staging model fails on a
 missing column, run `scripts/check_silver_schema.py` first: the silver column names may differ from the schema.
+
+## Weekly run and GitHub Pages (mini1)
+
+One time, after the branch is merged and pushed:
+```bash
+make report && make publish        # creates the gh-pages branch with index.html and data.json
+gh api -X POST repos/sbecker11/s3-file-intake/pages -f "source[branch]=gh-pages" -f "source[path]=/"
+# report: https://sbecker11.github.io/s3-file-intake/
+make install-schedule              # launchd job: Sundays 03:17, plus at login if the last success is 6+ days old
+```
+`make install-schedule` loads the job immediately; with no earlier success recorded, the first run starts right
+away (about 5 minutes). Watch it with `tail -f ~/Library/Logs/s3-file-intake/weekly.log`. `make weekly FORCE=1`
+runs it by hand; `make uninstall-schedule` removes it. A failed step publishes to the alerts SNS topic.
+
+The job needs AWS credentials that work without a prompt (an access-key profile, or an SSO session that is still
+valid); an expired SSO session fails at the first step and sends the alert.
+
+Custom metrics (`S3FileIntake` namespace: `FilesByOutcome`, `RecordsWritten` by table, `FilesQuarantined` by
+reason) appear on the stack's dashboard after the next deploy and upload.

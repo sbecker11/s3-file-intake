@@ -218,3 +218,9 @@ def test_athena_workgroup_has_cost_guard_and_results_location(resources, templat
     assert cfg["ResultConfiguration"]["EncryptionConfiguration"]["EncryptionOption"] == "SSE_S3"
     assert props["RecursiveDeleteOption"] is True
     assert {"GlueDatabaseName", "AthenaWorkGroupName"} <= set(template["Outputs"])
+
+
+def test_dashboard_has_custom_metric_widgets(resources):
+    body = resources["IntakeDashboard"]["Properties"]["DashboardBody"]["Sub"][0]
+    for name in ("FilesByOutcome", "RecordsWritten", "FilesQuarantined"):
+        assert f'MetricName=\\"{name}\\"' in body
