@@ -2,123 +2,99 @@
   "encounters_by_month": [
     {
       "month_start": "2025-01-01",
-      "encounters": "23",
-      "patients": "21"
+      "encounters": "23"
     },
     {
       "month_start": "2025-02-01",
-      "encounters": "20",
-      "patients": "19"
+      "encounters": "20"
     },
     {
       "month_start": "2025-03-01",
-      "encounters": "31",
-      "patients": "28"
+      "encounters": "31"
     },
     {
       "month_start": "2025-04-01",
-      "encounters": "41",
-      "patients": "37"
+      "encounters": "41"
     },
     {
       "month_start": "2025-05-01",
-      "encounters": "26",
-      "patients": "26"
+      "encounters": "26"
     },
     {
       "month_start": "2025-06-01",
-      "encounters": "29",
-      "patients": "27"
+      "encounters": "29"
     },
     {
       "month_start": "2025-07-01",
-      "encounters": "30",
-      "patients": "29"
+      "encounters": "30"
     },
     {
       "month_start": "2025-08-01",
-      "encounters": "32",
-      "patients": "28"
+      "encounters": "32"
     },
     {
       "month_start": "2025-09-01",
-      "encounters": "21",
-      "patients": "21"
+      "encounters": "21"
     },
     {
       "month_start": "2025-10-01",
-      "encounters": "26",
-      "patients": "25"
+      "encounters": "26"
     },
     {
       "month_start": "2025-11-01",
-      "encounters": "16",
-      "patients": "16"
+      "encounters": "16"
     },
     {
       "month_start": "2025-12-01",
-      "encounters": "29",
-      "patients": "27"
+      "encounters": "29"
     },
     {
       "month_start": "2026-01-01",
-      "encounters": "20",
-      "patients": "20"
+      "encounters": "20"
     },
     {
       "month_start": "2026-02-01",
-      "encounters": "34",
-      "patients": "28"
+      "encounters": "34"
     },
     {
       "month_start": "2026-03-01",
-      "encounters": "28",
-      "patients": "23"
+      "encounters": "28"
     },
     {
       "month_start": "2026-04-01",
-      "encounters": "31",
-      "patients": "28"
+      "encounters": "31"
     },
     {
       "month_start": "2026-05-01",
-      "encounters": "24",
-      "patients": "24"
+      "encounters": "24"
     },
     {
       "month_start": "2026-06-01",
-      "encounters": "22",
-      "patients": "22"
+      "encounters": "22"
     },
     {
       "month_start": "2026-07-01",
-      "encounters": "31",
-      "patients": "30"
+      "encounters": "31"
     },
     {
       "month_start": "2026-08-01",
-      "encounters": "31",
-      "patients": "25"
+      "encounters": "31"
     },
     {
       "month_start": "2026-09-01",
-      "encounters": "35",
-      "patients": "29"
+      "encounters": "35"
     },
     {
       "month_start": "2026-10-01",
-      "encounters": "23",
-      "patients": "23"
+      "encounters": "23"
     },
     {
       "month_start": "2026-11-01",
-      "encounters": "26",
-      "patients": "25"
+      "encounters": "26"
     },
     {
       "month_start": "2026-12-01",
-      "encounters": "9",
-      "patients": "9"
+      "encounters": "9"
     }
   ],
   "claims_by_payer": [
@@ -292,9 +268,9 @@
   ],
   "stack": "s3-file-intake-dev",
   "days": 30,
-  "generated_at": "2026-12-12T02:56:31Z",
+  "generated_at": "2026-12-12T05:42:57Z",
   "quality": {
-    "since": "2026-11-12T02:56:31.000Z",
+    "since": "2026-11-12T05:42:57.000Z",
     "days": [
       {
         "day": "2026-12-11",
@@ -310,8 +286,8 @@
         "RECEIVED": 0,
         "QUEUED": 0,
         "PROCESSING": 0,
-        "PROCESSED": 128,
-        "QUARANTINED": 9,
+        "PROCESSED": 256,
+        "QUARANTINED": 18,
         "FAILED": 0
       }
     ],
@@ -319,15 +295,15 @@
       "RECEIVED": 0,
       "QUEUED": 0,
       "PROCESSING": 0,
-      "PROCESSED": 487,
-      "QUARANTINED": 31,
+      "PROCESSED": 615,
+      "QUARANTINED": 40,
       "FAILED": 0
     },
     "reasons": {
-      "invalid_json": 12,
-      "not_utf8": 12,
-      "invalid_csv": 7
+      "not_utf8": 16,
+      "invalid_json": 15,
+      "invalid_csv": 9
     },
-    "success_rate": 0.9402
+    "success_rate": 0.9389
   }
 }
