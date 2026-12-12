@@ -2,55 +2,55 @@
   "encounters_by_month": [
     {
       "month_start": "2025-01-01",
-      "encounters": "23"
+      "encounters": "33"
     },
     {
       "month_start": "2025-02-01",
-      "encounters": "20"
-    },
-    {
-      "month_start": "2025-03-01",
       "encounters": "31"
     },
     {
+      "month_start": "2025-03-01",
+      "encounters": "45"
+    },
+    {
       "month_start": "2025-04-01",
-      "encounters": "41"
+      "encounters": "47"
     },
     {
       "month_start": "2025-05-01",
-      "encounters": "26"
+      "encounters": "40"
     },
     {
       "month_start": "2025-06-01",
-      "encounters": "29"
+      "encounters": "38"
     },
     {
       "month_start": "2025-07-01",
-      "encounters": "30"
+      "encounters": "41"
     },
     {
       "month_start": "2025-08-01",
-      "encounters": "32"
+      "encounters": "45"
     },
     {
       "month_start": "2025-09-01",
-      "encounters": "21"
+      "encounters": "30"
     },
     {
       "month_start": "2025-10-01",
-      "encounters": "26"
+      "encounters": "31"
     },
     {
       "month_start": "2025-11-01",
-      "encounters": "16"
+      "encounters": "28"
     },
     {
       "month_start": "2025-12-01",
-      "encounters": "29"
+      "encounters": "35"
     },
     {
       "month_start": "2026-01-01",
-      "encounters": "20"
+      "encounters": "29"
     },
     {
       "month_start": "2026-02-01",
@@ -58,39 +58,39 @@
     },
     {
       "month_start": "2026-03-01",
-      "encounters": "28"
-    },
-    {
-      "month_start": "2026-04-01",
-      "encounters": "31"
-    },
-    {
-      "month_start": "2026-05-01",
-      "encounters": "24"
-    },
-    {
-      "month_start": "2026-06-01",
-      "encounters": "22"
-    },
-    {
-      "month_start": "2026-07-01",
-      "encounters": "31"
-    },
-    {
-      "month_start": "2026-08-01",
-      "encounters": "31"
-    },
-    {
-      "month_start": "2026-09-01",
       "encounters": "35"
     },
     {
+      "month_start": "2026-04-01",
+      "encounters": "44"
+    },
+    {
+      "month_start": "2026-05-01",
+      "encounters": "36"
+    },
+    {
+      "month_start": "2026-06-01",
+      "encounters": "30"
+    },
+    {
+      "month_start": "2026-07-01",
+      "encounters": "42"
+    },
+    {
+      "month_start": "2026-08-01",
+      "encounters": "41"
+    },
+    {
+      "month_start": "2026-09-01",
+      "encounters": "39"
+    },
+    {
       "month_start": "2026-10-01",
-      "encounters": "23"
+      "encounters": "36"
     },
     {
       "month_start": "2026-11-01",
-      "encounters": "26"
+      "encounters": "37"
     },
     {
       "month_start": "2026-12-01",
@@ -100,63 +100,63 @@
   "claims_by_payer": [
     {
       "payer_name": "Medicare",
-      "encounters": "927",
-      "total_claim_cost": "5643760.0",
-      "payer_coverage": "5024349.0"
-    },
-    {
-      "payer_name": "Aetna",
-      "encounters": "505",
-      "total_claim_cost": "2667411.0",
-      "payer_coverage": "2142698.0"
+      "encounters": "1404",
+      "total_claim_cost": "5972345.0",
+      "payer_coverage": "5312209.0"
     },
     {
       "payer_name": "Humana",
-      "encounters": "653",
-      "total_claim_cost": "2335065.0",
-      "payer_coverage": "1673384.0"
+      "encounters": "696",
+      "total_claim_cost": "2508680.0",
+      "payer_coverage": "1752142.0"
+    },
+    {
+      "payer_name": "Aetna",
+      "encounters": "442",
+      "total_claim_cost": "2141903.0",
+      "payer_coverage": "1643703.0"
     },
     {
       "payer_name": "UnitedHealthcare",
-      "encounters": "502",
-      "total_claim_cost": "1686511.0",
-      "payer_coverage": "1364887.0"
+      "encounters": "479",
+      "total_claim_cost": "1597212.0",
+      "payer_coverage": "1292832.0"
     },
     {
       "payer_name": "Cigna Health",
-      "encounters": "295",
-      "total_claim_cost": "1296829.0",
-      "payer_coverage": "1002426.0"
+      "encounters": "332",
+      "total_claim_cost": "1521162.0",
+      "payer_coverage": "1166765.0"
     },
     {
       "payer_name": "Anthem",
-      "encounters": "197",
-      "total_claim_cost": "1210628.0",
-      "payer_coverage": "1040391.0"
+      "encounters": "204",
+      "total_claim_cost": "1302738.0",
+      "payer_coverage": "1134878.0"
     },
     {
       "payer_name": "Medicaid",
-      "encounters": "558",
-      "total_claim_cost": "1089541.0",
-      "payer_coverage": "1058114.0"
+      "encounters": "542",
+      "total_claim_cost": "1089267.0",
+      "payer_coverage": "1060367.0"
     },
     {
       "payer_name": "NO_INSURANCE",
-      "encounters": "291",
-      "total_claim_cost": "586200.0",
+      "encounters": "287",
+      "total_claim_cost": "575370.0",
       "payer_coverage": "0.0"
     },
     {
-      "payer_name": "Blue Cross Blue Shield",
-      "encounters": "243",
-      "total_claim_cost": "552761.0",
-      "payer_coverage": "322244.0"
+      "payer_name": "Dual Eligible",
+      "encounters": "105",
+      "total_claim_cost": "319001.0",
+      "payer_coverage": "316026.0"
     },
     {
-      "payer_name": "Dual Eligible",
-      "encounters": "108",
-      "total_claim_cost": "188036.0",
-      "payer_coverage": "185131.0"
+      "payer_name": "Blue Cross Blue Shield",
+      "encounters": "188",
+      "total_claim_cost": "257739.0",
+      "payer_coverage": "107450.0"
     }
   ],
   "top_conditions": [
@@ -165,7 +165,7 @@
       "code": "314529007",
       "description": "Medication review due (situation)",
       "patients": "104",
-      "active_patients": "48"
+      "active_patients": "49"
     },
     {
       "condition_rank": "2",
@@ -178,99 +178,99 @@
       "condition_rank": "3",
       "code": "444814009",
       "description": "Viral sinusitis (disorder)",
-      "patients": "62",
+      "patients": "63",
       "active_patients": "2"
     },
     {
       "condition_rank": "4",
-      "code": "160903007",
-      "description": "Full-time employment (finding)",
-      "patients": "61",
-      "active_patients": "42"
-    },
-    {
-      "condition_rank": "5",
       "code": "73595000",
       "description": "Stress (finding)",
       "patients": "61",
-      "active_patients": "45"
+      "active_patients": "43"
+    },
+    {
+      "condition_rank": "5",
+      "code": "160903007",
+      "description": "Full-time employment (finding)",
+      "patients": "59",
+      "active_patients": "39"
     },
     {
       "condition_rank": "6",
       "code": "195662009",
       "description": "Acute viral pharyngitis (disorder)",
-      "patients": "50",
+      "patients": "52",
       "active_patients": "0"
     },
     {
       "condition_rank": "7",
       "code": "80967001",
       "description": "Dental caries",
-      "patients": "47",
+      "patients": "45",
       "active_patients": "0"
     },
     {
       "condition_rank": "8",
       "code": "160904001",
       "description": "Part-time employment (finding)",
-      "patients": "43",
-      "active_patients": "6"
+      "patients": "44",
+      "active_patients": "10"
     },
     {
       "condition_rank": "9",
-      "code": "423315002",
-      "description": "Limited social contact (finding)",
-      "patients": "39",
-      "active_patients": "14"
-    },
-    {
-      "condition_rank": "10",
       "code": "224299000",
       "description": "Received higher education (finding)",
       "patients": "37",
       "active_patients": "37"
     },
     {
+      "condition_rank": "10",
+      "code": "423315002",
+      "description": "Limited social contact (finding)",
+      "patients": "37",
+      "active_patients": "11"
+    },
+    {
       "condition_rank": "11",
       "code": "422650009",
       "description": "Social isolation (finding)",
-      "patients": "34",
-      "active_patients": "6"
+      "patients": "36",
+      "active_patients": "10"
     },
     {
       "condition_rank": "12",
       "code": "741062008",
       "description": "Not in labor force (finding)",
-      "patients": "33",
+      "patients": "34",
       "active_patients": "10"
     },
     {
       "condition_rank": "13",
       "code": "10509002",
       "description": "Acute bronchitis (disorder)",
-      "patients": "29",
+      "patients": "26",
       "active_patients": "0"
     },
     {
       "condition_rank": "14",
       "code": "162864005",
       "description": "Body mass index 30+ - obesity (finding)",
-      "patients": "27",
-      "active_patients": "27"
+      "patients": "25",
+      "active_patients": "25"
     },
     {
       "condition_rank": "15",
       "code": "706893006",
       "description": "Victim of intimate partner abuse (finding)",
-      "patients": "27",
-      "active_patients": "9"
+      "patients": "24",
+      "active_patients": "10"
     }
   ],
   "stack": "s3-file-intake-dev",
   "days": 30,
-  "generated_at": "2026-12-12T05:42:57Z",
+  "generated_at": "2026-12-12T17:38:50Z",
   "quality": {
-    "since": "2026-11-12T05:42:57.000Z",
+    "since": "2026-11-12T17:38:50.000Z",
     "days": [
       {
         "day": "2026-12-11",
@@ -286,8 +286,8 @@
         "RECEIVED": 0,
         "QUEUED": 0,
         "PROCESSING": 0,
-        "PROCESSED": 256,
-        "QUARANTINED": 18,
+        "PROCESSED": 385,
+        "QUARANTINED": 27,
         "FAILED": 0
       }
     ],
@@ -295,15 +295,15 @@
       "RECEIVED": 0,
       "QUEUED": 0,
       "PROCESSING": 0,
-      "PROCESSED": 615,
-      "QUARANTINED": 40,
+      "PROCESSED": 744,
+      "QUARANTINED": 49,
       "FAILED": 0
     },
     "reasons": {
-      "not_utf8": 16,
-      "invalid_json": 15,
-      "invalid_csv": 9
+      "not_utf8": 22,
+      "invalid_json": 17,
+      "invalid_csv": 10
     },
-    "success_rate": 0.9389
+    "success_rate": 0.9382
   }
 }
