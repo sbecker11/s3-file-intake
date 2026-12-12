@@ -292,9 +292,9 @@
   ],
   "stack": "s3-file-intake-dev",
   "days": 30,
-  "generated_at": "2026-12-12T02:51:05Z",
+  "generated_at": "2026-12-12T02:56:31Z",
   "quality": {
-    "since": "2026-11-12T02:51:05.000Z",
+    "since": "2026-11-12T02:56:31.000Z",
     "days": [
       {
         "day": "2026-12-11",
@@ -304,21 +304,30 @@
         "PROCESSED": 359,
         "QUARANTINED": 22,
         "FAILED": 0
+      },
+      {
+        "day": "2026-12-12",
+        "RECEIVED": 0,
+        "QUEUED": 0,
+        "PROCESSING": 0,
+        "PROCESSED": 128,
+        "QUARANTINED": 9,
+        "FAILED": 0
       }
     ],
     "totals": {
       "RECEIVED": 0,
       "QUEUED": 0,
       "PROCESSING": 0,
-      "PROCESSED": 359,
-      "QUARANTINED": 22,
+      "PROCESSED": 487,
+      "QUARANTINED": 31,
       "FAILED": 0
     },
     "reasons": {
-      "invalid_json": 9,
-      "not_utf8": 8,
-      "invalid_csv": 5
+      "invalid_json": 12,
+      "not_utf8": 12,
+      "invalid_csv": 7
     },
-    "success_rate": 0.9423
+    "success_rate": 0.9402
   }
 }
