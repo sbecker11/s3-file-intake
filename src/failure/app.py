@@ -8,7 +8,7 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
-from common import aws, config, records
+from common import aws, config, metrics, records
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -54,6 +54,7 @@ def _mark_failed(file_id: str, error: str, cause: str) -> dict[str, Any] | None:
         logger.info("record_not_updated", extra={"file_id": file_id})
         return item
     logger.info("marked_failed", extra={"file_id": file_id, "error": error})
+    metrics.emit("FilesByOutcome", 1, Outcome="FAILED")
     return item
 
 

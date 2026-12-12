@@ -1,7 +1,7 @@
 """S3 key layout. See CONTRACT.md "S3 layout".
 
 incoming/<file_id>/<filename>     uploads (presigned URL or direct)
-processed/<file_id>/<stem>.jsonl  transformed output (.txt files keep their name)
+silver/<table>/dt=YYYY-MM-DD/<file_id>.jsonl   transformed output (.txt: <file_id>.txt)
 quarantine/<file_id>/<filename>   copies of rejected files
 """
 
@@ -12,11 +12,13 @@ import uuid
 from pathlib import PurePosixPath
 
 INCOMING = "incoming/"
-PROCESSED = "processed/"
+SILVER = "silver/"
+OTHER_TABLE = "_other"  # silver table for files that do not follow the generator naming convention
 QUARANTINE = "quarantine/"
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_TABLE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 def new_file_id() -> str:
@@ -67,11 +69,22 @@ def parse_incoming_key(key: str) -> tuple[str | None, str]:
     return None, parts[-1]
 
 
-def processed_key(file_id: str, filename: str, fmt: str) -> str:
-    name = safe_filename(filename)
-    if fmt == "txt":
-        return f"{PROCESSED}{file_id}/{name}"
-    return f"{PROCESSED}{file_id}/{PurePosixPath(name).stem}.jsonl"
+def table_from_filename(filename: str) -> str | None:
+    """Silver table from a generator filename <table>__<run_id>__part<NNN>.<ext>, else None.
+
+    Mirrors generator.naming.table_from_filename (a test keeps the two in step).
+    """
+    parts = PurePosixPath(filename).stem.split("__")
+    if len(parts) == 3 and _TABLE_RE.match(parts[0]) and parts[2].startswith("part"):
+        return parts[0]
+    return None
+
+
+def silver_key(file_id: str, filename: str, fmt: str, dt: str) -> str:
+    """silver/<table>/dt=<YYYY-MM-DD>/<file_id>.jsonl (txt files: .txt); table _other if unknown."""
+    table = table_from_filename(safe_filename(filename)) or OTHER_TABLE
+    ext = "txt" if fmt == "txt" else "jsonl"
+    return f"{SILVER}{table}/dt={dt}/{file_id}.{ext}"
 
 
 def quarantine_key(file_id: str, filename: str) -> str:

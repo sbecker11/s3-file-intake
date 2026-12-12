@@ -1,0 +1,21 @@
+name: s3_file_intake
+version: "1.0.0"
+config-version: 2
+profile: s3_file_intake
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+target-path: target
+clean-targets: [target, dbt_packages]
+
+models:
+  s3_file_intake:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table
+      +format: parquet
+      +write_compression: snappy
+
+flags:
+  send_anonymous_usage_stats: false

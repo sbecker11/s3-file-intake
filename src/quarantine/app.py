@@ -9,7 +9,7 @@ import logging
 from typing import Any
 from urllib.parse import quote
 
-from common import aws, config, keys
+from common import aws, config, keys, metrics
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -39,4 +39,6 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, str]:
         Tagging=tagging(reason, file_id),
     )
     logger.info("quarantined", extra={"file_id": file_id, "quarantine_key": dest_key, "reason": reason})
+    metrics.emit("FilesQuarantined", 1, Reason=reason)
+    metrics.emit("FilesByOutcome", 1, Outcome="QUARANTINED")
     return {"quarantine_key": dest_key}

@@ -1,0 +1,3 @@
+# dbt for the gold layer; pinned like requirements-dev.txt. Install: pip install -r analytics/requirements.txt
+dbt-core==1.12.8
+dbt-athena-community==1.11.3

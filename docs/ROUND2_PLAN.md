@@ -1,6 +1,7 @@
 # Round two: Synthea healthcare-claims analytics
 
-Status: **planned, not built.** Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
+Status: **in progress** — all six steps built on branch `round2-generator`; remaining: deploy, enable GitHub Pages and install the
+weekly launchd job on mini1 (see `docs/DEPLOY.md`), then the Level 5 independent review. Decided by Shawn on 2026-12-10. Round one (the intake pipeline) must be
 deployed and pass `make smoke` before round two starts.
 
 ## Decisions
@@ -27,20 +28,28 @@ deployed and pass `make smoke` before round two starts.
 1. **Medallion layout** — `incoming/` → `bronze/` (transition to Glacier Instant Retrieval at 30 days instead of
    expiring); `processed/` → `silver/<table>/dt=YYYY-MM-DD/<file_id>.jsonl`, where `<table>` is the Synthea file
    stem (`patients`, `encounters`, `conditions`, `claims`, `claims_transactions`, …) or `fhir_bundles`;
-   `quarantine/` unchanged.
+   `quarantine/` unchanged. **Built.** `incoming/` keeps its name and acts as bronze (no extra copy).
 2. **Catalog and query** — Glue Data Catalog database and silver tables with partition projection (no crawlers);
-   an Athena workgroup with a results location and a per-query bytes-scanned limit as a cost guard.
+   an Athena workgroup with a results location and a per-query bytes-scanned limit as a cost guard. **Built**
+   (columns from `schemas/silver_tables.json`; verify with `scripts/check_silver_schema.py`).
 3. **Data generator** (`generator/`) — script that downloads the pinned Synthea jar, runs it with a seed and
    population, then a Python uploader sends each file through `POST /uploads` + presigned PUT (with `size`);
    a fault injector corrupts ~10 % of files (drop data rows, break JSON, invalid UTF-8, oversize) so the
-   quarantine path and alerts get exercised.
+   quarantine path and alerts get exercised. **Built** — see `generator/README.md` (filename convention
+   `<table>__<run_id>__part<NNN>.<ext>`, pieces ≤ MaxFileBytes, manifest per run).
 4. **Gold layer** (`analytics/`, dbt-athena) — staging models over silver; marts written as Parquet to `gold/`:
    `claims_by_payer_month`, `encounters_monthly`, `top_conditions`, `pipeline_quality` (files and quarantine
    reasons by day). dbt tests: `not_null`, `unique`, `relationships`, `accepted_values`, source freshness.
+   **Built** (`make dbt-build`). `pipeline_quality` is read by the report straight from the DynamoDB status-index
+   instead of a dbt mart, since file statuses are not in silver.
 5. **BI report generator** (`report/`) — Python job that runs Athena queries against `gold/` and renders a static
-   HTML report with charts; published to GitHub Pages.
+   HTML report with charts; published to GitHub Pages. **Built** as `bi_report/` (`make report` → `site/`); the
+   name avoids clashing with the `report` Lambda package. Pages publishing comes with step 6.
 6. **Monitoring** — CloudWatch embedded-metric-format custom metrics (files by status, records per table) added
-   to `IntakeDashboard`.
+   to `IntakeDashboard`. **Built**: `FilesByOutcome` (PROCESSED/QUARANTINED/FAILED, emitted by Transform,
+   Quarantine and Failure because the state machine writes terminal statuses directly), `RecordsWritten` by table,
+   `FilesQuarantined` by reason. Publishing (`scripts/publish_report.sh`) and the weekly job
+   (`scripts/weekly_run.sh`, `ops/launchd/`) are built too.
 
 ## Testing requirements (extends CONTRACT.md levels)
 - Level 1: lint, `cfn-lint`, `sam validate --lint`, template tests for the new Glue/Athena resources and prefixes.

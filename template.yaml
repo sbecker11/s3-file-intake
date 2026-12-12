@@ -79,13 +79,15 @@ Resources:
           EventBridgeEnabled: true
       LifecycleConfiguration:
         Rules:
-          - Id: expire-incoming-after-7-days
+          - Id: incoming-to-glacier-ir-after-30-days
             Status: Enabled
             Prefix: incoming/
-            ExpirationInDays: 7
-          - Id: processed-to-standard-ia-after-30-days
+            Transitions:
+              - StorageClass: GLACIER_IR
+                TransitionInDays: 30
+          - Id: silver-to-standard-ia-after-30-days
             Status: Enabled
-            Prefix: processed/
+            Prefix: silver/
             Transitions:
               - StorageClass: STANDARD_IA
                 TransitionInDays: 30
@@ -104,6 +106,10 @@ Resources:
           - Id: remove-expired-delete-markers
             Status: Enabled
             ExpiredObjectDeleteMarker: true
+          - Id: expire-athena-results-after-7-days
+            Status: Enabled
+            Prefix: athena-results/
+            ExpirationInDays: 7
       Tags:
         - Key: project
           Value: s3-file-intake
@@ -292,7 +298,7 @@ Resources:
   TransformFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Description: Converts a valid file to JSON Lines (or copies text) under processed/.
+      Description: Converts a valid file to JSON Lines (or copies text) under silver/<table>/dt=<date>/.
       Handler: transform.app.handler
       LoggingConfig:
         LogFormat: JSON
@@ -306,7 +312,7 @@ Resources:
               Resource: !Sub "${IntakeBucket.Arn}/incoming/*"
             - Effect: Allow
               Action: [s3:PutObject]
-              Resource: !Sub "${IntakeBucket.Arn}/processed/*"
+              Resource: !Sub "${IntakeBucket.Arn}/silver/*"
 
   QuarantineFunction:
     Type: AWS::Serverless::Function
@@ -650,7 +656,7 @@ Resources:
           {
             "widgets": [
               {"type": "text", "x": 0, "y": 0, "width": 24, "height": 2,
-               "properties": {"markdown": "## s3-file-intake (${AWS::StackName})\nUploads to S3 incoming/ are classified, transformed to processed/ or quarantined. Alarms notify the alerts SNS topic."}},
+               "properties": {"markdown": "## s3-file-intake (${AWS::StackName})\nUploads to S3 incoming/ are classified, transformed to silver/ or quarantined. Alarms notify the alerts SNS topic."}},
               {"type": "metric", "x": 0, "y": 2, "width": 12, "height": 6,
                "properties": {"title": "Files through the state machine", "region": "${AWS::Region}", "stat": "Sum", "period": 300, "view": "timeSeries",
                  "metrics": [["AWS/States", "ExecutionsSucceeded", "StateMachineArn", "${IntakeStateMachine}"],
@@ -679,7 +685,16 @@ Resources:
               {"type": "metric", "x": 12, "y": 14, "width": 12, "height": 6,
                "properties": {"title": "API latency (p95, ms)", "region": "${AWS::Region}", "stat": "p95", "period": 300, "view": "timeSeries",
                  "metrics": [["AWS/ApiGateway", "Latency", "ApiName", "${AWS::StackName}-api", "Stage", "${Stage}"]]}},
-              {"type": "alarm", "x": 0, "y": 20, "width": 24, "height": 3,
+              {"type": "metric", "x": 0, "y": 20, "width": 8, "height": 6,
+               "properties": {"title": "Files by outcome (custom, hourly)", "region": "${AWS::Region}", "view": "timeSeries", "stacked": true,
+                 "metrics": [[{"expression": "SEARCH('{S3FileIntake,Stage,Outcome} Stage=\"${Stage}\" MetricName=\"FilesByOutcome\"', 'Sum', 3600)", "id": "outcomes"}]]}},
+              {"type": "metric", "x": 8, "y": 20, "width": 8, "height": 6,
+               "properties": {"title": "Records written to silver, by table (hourly)", "region": "${AWS::Region}", "view": "timeSeries", "stacked": true,
+                 "metrics": [[{"expression": "SEARCH('{S3FileIntake,Stage,Table} Stage=\"${Stage}\" MetricName=\"RecordsWritten\"', 'Sum', 3600)", "id": "records"}]]}},
+              {"type": "metric", "x": 16, "y": 20, "width": 8, "height": 6,
+               "properties": {"title": "Quarantined files by reason (daily)", "region": "${AWS::Region}", "view": "bar",
+                 "metrics": [[{"expression": "SEARCH('{S3FileIntake,Stage,Reason} Stage=\"${Stage}\" MetricName=\"FilesQuarantined\"', 'Sum', 86400)", "id": "reasons"}]]}},
+              {"type": "alarm", "x": 0, "y": 26, "width": 24, "height": 3,
                "properties": {"title": "Alarms",
                  "alarms": ["${DeadLetterQueueAlarm.Arn}", "${IngestErrorsAlarm.Arn}", "${DispatchErrorsAlarm.Arn}",
                             "${ExecutionsFailedAlarm.Arn}", "${QueueAgeAlarm.Arn}"]}}
@@ -687,6 +702,868 @@ Resources:
           }
         - QueueName: !GetAtt IntakeQueue.QueueName
           DlqName: !GetAtt IntakeDeadLetterQueue.QueueName
+
+  # ---------------------------------------------------------------- analytics (round two)
+  GlueDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: !Sub "s3_file_intake_${Stage}"
+        Description: Silver tables over s3://<bucket>/silver/ (partition projection on dt) and dbt gold models.
+
+  AthenaWorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub "${AWS::StackName}-analytics"
+      Description: s3-file-intake analytics; results expire after 7 days; 1 GiB scan limit per query.
+      RecursiveDeleteOption: true
+      State: ENABLED
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: true
+        BytesScannedCutoffPerQuery: 1073741824
+        EngineVersion:
+          SelectedEngineVersion: Athena engine version 3
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${IntakeBucket}/athena-results/"
+          EncryptionConfiguration:
+            EncryptionOption: SSE_S3
+      Tags:
+        - Key: project
+          Value: s3-file-intake
+
+  # BEGIN GENERATED GLUE TABLES (scripts/gen_glue_tables.py; edit schemas/silver_tables.json)
+  SilverAllergiesTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: allergies
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/allergies/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/allergies/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: start, Type: string}
+            - {Name: stop, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: code, Type: string}
+            - {Name: system, Type: string}
+            - {Name: description, Type: string}
+            - {Name: type, Type: string}
+            - {Name: category, Type: string}
+            - {Name: reaction1, Type: string}
+            - {Name: description1, Type: string}
+            - {Name: severity1, Type: string}
+            - {Name: reaction2, Type: string}
+            - {Name: description2, Type: string}
+            - {Name: severity2, Type: string}
+
+  SilverCareplansTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: careplans
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/careplans/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/careplans/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: id, Type: string}
+            - {Name: start, Type: string}
+            - {Name: stop, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: code, Type: string}
+            - {Name: description, Type: string}
+            - {Name: reasoncode, Type: string}
+            - {Name: reasondescription, Type: string}
+
+  SilverClaimsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: claims
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/claims/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/claims/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: id, Type: string}
+            - {Name: patientid, Type: string}
+            - {Name: providerid, Type: string}
+            - {Name: primarypatientinsuranceid, Type: string}
+            - {Name: secondarypatientinsuranceid, Type: string}
+            - {Name: departmentid, Type: string}
+            - {Name: patientdepartmentid, Type: string}
+            - {Name: diagnosis1, Type: string}
+            - {Name: diagnosis2, Type: string}
+            - {Name: diagnosis3, Type: string}
+            - {Name: diagnosis4, Type: string}
+            - {Name: diagnosis5, Type: string}
+            - {Name: diagnosis6, Type: string}
+            - {Name: diagnosis7, Type: string}
+            - {Name: diagnosis8, Type: string}
+            - {Name: referringproviderid, Type: string}
+            - {Name: appointmentid, Type: string}
+            - {Name: currentillnessdate, Type: string}
+            - {Name: servicedate, Type: string}
+            - {Name: supervisingproviderid, Type: string}
+            - {Name: status1, Type: string}
+            - {Name: status2, Type: string}
+            - {Name: statusp, Type: string}
+            - {Name: outstanding1, Type: string}
+            - {Name: outstanding2, Type: string}
+            - {Name: outstandingp, Type: string}
+            - {Name: lastbilleddate1, Type: string}
+            - {Name: lastbilleddate2, Type: string}
+            - {Name: lastbilleddatep, Type: string}
+            - {Name: healthcareclaimtypeid1, Type: string}
+            - {Name: healthcareclaimtypeid2, Type: string}
+
+  SilverClaimsTransactionsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: claims_transactions
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/claims_transactions/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/claims_transactions/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: id, Type: string}
+            - {Name: claimid, Type: string}
+            - {Name: chargeid, Type: string}
+            - {Name: patientid, Type: string}
+            - {Name: type, Type: string}
+            - {Name: amount, Type: string}
+            - {Name: method, Type: string}
+            - {Name: fromdate, Type: string}
+            - {Name: todate, Type: string}
+            - {Name: placeofservice, Type: string}
+            - {Name: procedurecode, Type: string}
+            - {Name: modifier1, Type: string}
+            - {Name: modifier2, Type: string}
+            - {Name: diagnosisref1, Type: string}
+            - {Name: diagnosisref2, Type: string}
+            - {Name: diagnosisref3, Type: string}
+            - {Name: diagnosisref4, Type: string}
+            - {Name: units, Type: string}
+            - {Name: departmentid, Type: string}
+            - {Name: notes, Type: string}
+            - {Name: unitamount, Type: string}
+            - {Name: transferoutid, Type: string}
+            - {Name: transfertype, Type: string}
+            - {Name: payments, Type: string}
+            - {Name: adjustments, Type: string}
+            - {Name: transfers, Type: string}
+            - {Name: outstanding, Type: string}
+            - {Name: appointmentid, Type: string}
+            - {Name: linenote, Type: string}
+            - {Name: patientinsuranceid, Type: string}
+            - {Name: feescheduleid, Type: string}
+            - {Name: providerid, Type: string}
+            - {Name: supervisingproviderid, Type: string}
+
+  SilverConditionsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: conditions
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/conditions/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/conditions/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: start, Type: string}
+            - {Name: stop, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: system, Type: string}
+            - {Name: code, Type: string}
+            - {Name: description, Type: string}
+
+  SilverDevicesTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: devices
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/devices/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/devices/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: start, Type: string}
+            - {Name: stop, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: code, Type: string}
+            - {Name: description, Type: string}
+            - {Name: udi, Type: string}
+
+  SilverEncountersTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: encounters
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/encounters/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/encounters/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: id, Type: string}
+            - {Name: start, Type: string}
+            - {Name: stop, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: organization, Type: string}
+            - {Name: provider, Type: string}
+            - {Name: payer, Type: string}
+            - {Name: encounterclass, Type: string}
+            - {Name: code, Type: string}
+            - {Name: description, Type: string}
+            - {Name: base_encounter_cost, Type: string}
+            - {Name: total_claim_cost, Type: string}
+            - {Name: payer_coverage, Type: string}
+            - {Name: reasoncode, Type: string}
+            - {Name: reasondescription, Type: string}
+
+  SilverFhirBundlesTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: fhir_bundles
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/fhir_bundles/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/fhir_bundles/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: fullurl, Type: string}
+            - {Name: resource, Type: string}
+            - {Name: request, Type: string}
+
+  SilverImagingStudiesTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: imaging_studies
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/imaging_studies/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/imaging_studies/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: id, Type: string}
+            - {Name: date, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: series_uid, Type: string}
+            - {Name: bodysite_code, Type: string}
+            - {Name: bodysite_description, Type: string}
+            - {Name: modality_code, Type: string}
+            - {Name: modality_description, Type: string}
+            - {Name: instance_uid, Type: string}
+            - {Name: sop_code, Type: string}
+            - {Name: sop_description, Type: string}
+            - {Name: procedure_code, Type: string}
+
+  SilverImmunizationsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: immunizations
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/immunizations/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/immunizations/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: date, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: code, Type: string}
+            - {Name: description, Type: string}
+            - {Name: base_cost, Type: string}
+
+  SilverMedicationsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: medications
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/medications/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/medications/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: start, Type: string}
+            - {Name: stop, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: payer, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: code, Type: string}
+            - {Name: description, Type: string}
+            - {Name: base_cost, Type: string}
+            - {Name: payer_coverage, Type: string}
+            - {Name: dispenses, Type: string}
+            - {Name: totalcost, Type: string}
+            - {Name: reasoncode, Type: string}
+            - {Name: reasondescription, Type: string}
+
+  SilverObservationsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: observations
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/observations/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/observations/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: date, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: category, Type: string}
+            - {Name: code, Type: string}
+            - {Name: description, Type: string}
+            - {Name: value, Type: string}
+            - {Name: units, Type: string}
+            - {Name: type, Type: string}
+
+  SilverOrganizationsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: organizations
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/organizations/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/organizations/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: id, Type: string}
+            - {Name: name, Type: string}
+            - {Name: address, Type: string}
+            - {Name: city, Type: string}
+            - {Name: state, Type: string}
+            - {Name: zip, Type: string}
+            - {Name: lat, Type: string}
+            - {Name: lon, Type: string}
+            - {Name: phone, Type: string}
+            - {Name: revenue, Type: string}
+            - {Name: utilization, Type: string}
+
+  SilverPatientsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: patients
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/patients/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/patients/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: id, Type: string}
+            - {Name: birthdate, Type: string}
+            - {Name: deathdate, Type: string}
+            - {Name: ssn, Type: string}
+            - {Name: drivers, Type: string}
+            - {Name: passport, Type: string}
+            - {Name: prefix, Type: string}
+            - {Name: first, Type: string}
+            - {Name: middle, Type: string}
+            - {Name: last, Type: string}
+            - {Name: suffix, Type: string}
+            - {Name: maiden, Type: string}
+            - {Name: marital, Type: string}
+            - {Name: race, Type: string}
+            - {Name: ethnicity, Type: string}
+            - {Name: gender, Type: string}
+            - {Name: birthplace, Type: string}
+            - {Name: address, Type: string}
+            - {Name: city, Type: string}
+            - {Name: state, Type: string}
+            - {Name: county, Type: string}
+            - {Name: fips, Type: string}
+            - {Name: zip, Type: string}
+            - {Name: lat, Type: string}
+            - {Name: lon, Type: string}
+            - {Name: healthcare_expenses, Type: string}
+            - {Name: healthcare_coverage, Type: string}
+            - {Name: income, Type: string}
+
+  SilverPayerTransitionsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: payer_transitions
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/payer_transitions/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/payer_transitions/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: patient, Type: string}
+            - {Name: memberid, Type: string}
+            - {Name: start_date, Type: string}
+            - {Name: end_date, Type: string}
+            - {Name: payer, Type: string}
+            - {Name: secondary_payer, Type: string}
+            - {Name: plan_ownership, Type: string}
+            - {Name: owner_name, Type: string}
+
+  SilverPayersTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: payers
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/payers/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/payers/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: id, Type: string}
+            - {Name: name, Type: string}
+            - {Name: ownership, Type: string}
+            - {Name: address, Type: string}
+            - {Name: city, Type: string}
+            - {Name: state_headquartered, Type: string}
+            - {Name: zip, Type: string}
+            - {Name: phone, Type: string}
+            - {Name: amount_covered, Type: string}
+            - {Name: amount_uncovered, Type: string}
+            - {Name: revenue, Type: string}
+            - {Name: covered_encounters, Type: string}
+            - {Name: uncovered_encounters, Type: string}
+            - {Name: covered_medications, Type: string}
+            - {Name: uncovered_medications, Type: string}
+            - {Name: covered_procedures, Type: string}
+            - {Name: uncovered_procedures, Type: string}
+            - {Name: covered_immunizations, Type: string}
+            - {Name: uncovered_immunizations, Type: string}
+            - {Name: unique_customers, Type: string}
+            - {Name: qols_avg, Type: string}
+            - {Name: member_months, Type: string}
+
+  SilverProceduresTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: procedures
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/procedures/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/procedures/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: start, Type: string}
+            - {Name: stop, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: system, Type: string}
+            - {Name: code, Type: string}
+            - {Name: description, Type: string}
+            - {Name: base_cost, Type: string}
+            - {Name: reasoncode, Type: string}
+            - {Name: reasondescription, Type: string}
+
+  SilverProvidersTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: providers
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/providers/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/providers/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: id, Type: string}
+            - {Name: organization, Type: string}
+            - {Name: name, Type: string}
+            - {Name: gender, Type: string}
+            - {Name: speciality, Type: string}
+            - {Name: address, Type: string}
+            - {Name: city, Type: string}
+            - {Name: state, Type: string}
+            - {Name: zip, Type: string}
+            - {Name: lat, Type: string}
+            - {Name: lon, Type: string}
+            - {Name: encounters, Type: string}
+            - {Name: procedures, Type: string}
+
+  SilverSuppliesTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: supplies
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: "2026-01-01,NOW"
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${IntakeBucket}/silver/supplies/dt=${!dt}/"
+        PartitionKeys:
+          - Name: dt
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${IntakeBucket}/silver/supplies/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "true"
+          Columns:
+            - {Name: date, Type: string}
+            - {Name: patient, Type: string}
+            - {Name: encounter, Type: string}
+            - {Name: code, Type: string}
+            - {Name: description, Type: string}
+            - {Name: quantity, Type: string}
+
+  # END GENERATED GLUE TABLES
 
 Outputs:
   BucketName:
@@ -716,3 +1593,9 @@ Outputs:
   DashboardUrl:
     Description: CloudWatch dashboard for the pipeline.
     Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${IntakeDashboard}"
+  GlueDatabaseName:
+    Description: Glue database holding the silver tables
+    Value: !Ref GlueDatabase
+  AthenaWorkGroupName:
+    Description: Athena workgroup for analytics queries
+    Value: !Ref AthenaWorkGroup

@@ -15,8 +15,12 @@ def test_keys_round_trip():
     assert key == f"incoming/{fid}/My_Report_final_.CSV"
     assert keys.parse_incoming_key(key) == (fid, "My_Report_final_.CSV")
     assert keys.extension("My_Report_final_.CSV") == "csv"
-    assert keys.processed_key(fid, "data.csv", "csv") == f"processed/{fid}/data.jsonl"
-    assert keys.processed_key(fid, "notes.txt", "txt") == f"processed/{fid}/notes.txt"
+    assert keys.silver_key(fid, "data.csv", "csv", "2026-12-11") == f"silver/_other/dt=2026-12-11/{fid}.jsonl"
+    assert keys.silver_key(fid, "notes.txt", "txt", "2026-12-11") == f"silver/_other/dt=2026-12-11/{fid}.txt"
+    assert (
+        keys.silver_key(fid, "patients__r-1__part001.csv", "csv", "2026-12-11")
+        == f"silver/patients/dt=2026-12-11/{fid}.jsonl"
+    )
     assert keys.quarantine_key(fid, "bad.exe") == f"quarantine/{fid}/bad.exe"
 
 
@@ -66,3 +70,21 @@ def test_set_status_expected_blocks_backward_moves(resources):
     assert records.set_status(fid, records.QUEUED, expected=(records.RECEIVED,)) is False
     assert records.get(fid)["status"] == records.PROCESSED
     assert records.set_status(fid, records.FAILED, expected=(records.PROCESSED,)) is True
+
+
+def test_table_from_filename_matches_generator():
+    from generator import naming
+
+    names = [
+        "patients__r1__part001.csv",
+        "fhir_bundles__20261211-s42__part107.json",
+        "data.csv",
+        "Bad__r1__part001.csv",
+        "a__b.csv",
+        "x__r1__p1.csv",
+        "claims__r1__part001",
+    ]
+    for name in names:
+        assert keys.table_from_filename(name) == naming.table_from_filename(name), name
+    assert keys.table_from_filename("patients__r1__part001.csv") == "patients"
+    assert keys.table_from_filename("data.csv") is None

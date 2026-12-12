@@ -1,4 +1,4 @@
-"""TransformFunction: convert a valid file to JSON Lines (txt files are copied) under processed/.
+"""TransformFunction: convert a valid file to JSON Lines (txt files are copied) under silver/.
 
 Step Functions task; input is the state with classification.valid == true. See CONTRACT.md "transform".
 """
@@ -9,22 +9,36 @@ import csv
 import io
 import json
 import logging
+import re
 from collections.abc import Iterable, Iterator
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from common import aws, config, keys
+from common import aws, config, keys, metrics
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 NDJSON = "application/x-ndjson"
 TEXT = "text/plain"
+_NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
-def _csv_records(text: str) -> Iterator[dict[str, str]]:
+def column_name(header: str) -> str:
+    """Silver column for a CSV header of a known table: lower snake_case ("Patient ID" -> "patient_id")."""
+    return _NON_ALNUM.sub("_", header.strip().lower()).strip("_")
+
+
+def today() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
+def _csv_records(text: str, normalize: bool = False) -> Iterator[dict[str, str]]:
     rows = (row for row in csv.reader(io.StringIO(text, newline="")) if row)
     header = next(rows, [])
+    if normalize:
+        header = [column_name(h) for h in header]
     for row in rows:
         yield dict(zip(header, row, strict=True))
 
@@ -65,10 +79,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     if fmt == "txt":
         body, count, content_type = data, len(data.decode("utf-8-sig").splitlines()), TEXT
     else:
-        body, count = _to_ndjson(_READERS[fmt](data.decode("utf-8-sig")))
+        text = data.decode("utf-8-sig")
+        known_table = keys.table_from_filename(keys.safe_filename(event["filename"])) is not None
+        records = _csv_records(text, normalize=known_table) if fmt == "csv" else _READERS[fmt](text)
+        body, count = _to_ndjson(records)
         content_type = NDJSON
 
-    output_key = keys.processed_key(file_id, event["filename"], fmt)
+    output_key = keys.silver_key(file_id, event["filename"], fmt, today())
     s3.put_object(
         Bucket=config.bucket_name(),
         Key=output_key,
@@ -77,4 +94,6 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         Metadata={"source-key": quote(source_key, safe="/"), "source-version": version_id, "file-id": file_id},
     )
     logger.info("transformed", extra={"file_id": file_id, "output_key": output_key, "records": count})
+    metrics.emit("RecordsWritten", count, Table=output_key.split("/")[1])
+    metrics.emit("FilesByOutcome", 1, Outcome="PROCESSED")
     return {"output_key": output_key, "records": count}
